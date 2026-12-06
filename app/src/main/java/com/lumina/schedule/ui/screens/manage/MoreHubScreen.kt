@@ -111,6 +111,14 @@ fun MoreHubScreen(
     var showPasteJsonDialog by remember { mutableStateOf(false) }
     var showExportJsonDialog by remember { mutableStateOf(false) }
     var showStartDatePicker by remember { mutableStateOf(false) }
+    var isCheckingUpdate by remember { mutableStateOf(false) }
+    var availableUpdate by remember { mutableStateOf<com.lumina.schedule.domain.update.ReleaseUpdateInfo?>(null) }
+
+    val currentVersionName = remember {
+        runCatching {
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
+        }.getOrDefault("1.0.5").ifBlank { "1.0.5" }
+    }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -651,6 +659,122 @@ fun MoreHubScreen(
                 }
             }
         }
+
+        // 5. About & Check for Updates
+        item {
+            FrostedCard(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column {
+                            Text("关于与版本更新", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                text = "拾光课表 LuminaSchedule · 当前版本 v$currentVersionName",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = luminaColors.subtleText
+                            )
+                        }
+                        Button(
+                            onClick = {
+                                if (isCheckingUpdate) return@Button
+                                isCheckingUpdate = true
+                                scope.launch {
+                                    when (val res = com.lumina.schedule.domain.update.UpdateChecker.checkLatestRelease(currentVersionName)) {
+                                        is com.lumina.schedule.domain.update.UpdateCheckResult.UpdateAvailable -> {
+                                            availableUpdate = res.info
+                                        }
+                                        is com.lumina.schedule.domain.update.UpdateCheckResult.UpToDate -> {
+                                            onNotify("当前已是最新版本（v${res.currentVersion}）")
+                                        }
+                                        is com.lumina.schedule.domain.update.UpdateCheckResult.Failed -> {
+                                            onNotify(res.message)
+                                        }
+                                    }
+                                    isCheckingUpdate = false
+                                }
+                            },
+                            enabled = !isCheckingUpdate,
+                            shape = RoundedCornerShape(14.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                        ) {
+                            if (isCheckingUpdate) {
+                                androidx.compose.material3.CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onPrimary
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text("检查中...")
+                            } else {
+                                Text("检查更新")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    availableUpdate?.let { info ->
+        AlertDialog(
+            onDismissRequest = { availableUpdate = null },
+            title = { Text("发现新版本 ${info.tagName}") },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = info.releaseTitle,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = "当前版本：v$currentVersionName → 最新版本：${info.tagName}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = info.releaseNotes,
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val intent = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(info.apkDownloadUrl))
+                        runCatching { context.startActivity(intent) }
+                            .onFailure { onNotify("无法打开浏览器：${it.localizedMessage}") }
+                        availableUpdate = null
+                    }
+                ) {
+                    Text("浏览器立即下载")
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(
+                        onClick = {
+                            val intent = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(info.htmlUrl))
+                            runCatching { context.startActivity(intent) }
+                            availableUpdate = null
+                        }
+                    ) {
+                        Text("发布页")
+                    }
+                    TextButton(onClick = { availableUpdate = null }) {
+                        Text("稍后")
+                    }
+                }
+            }
+        )
     }
 
     if (showCreateScheduleDialog) {
