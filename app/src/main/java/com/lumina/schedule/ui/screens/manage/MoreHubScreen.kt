@@ -1,6 +1,7 @@
 package com.lumina.schedule.ui.screens.manage
 
 import android.Manifest
+import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -29,6 +30,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ContentPasteGo
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
@@ -106,6 +108,7 @@ fun MoreHubScreen(
 
     var showCreateScheduleDialog by remember { mutableStateOf(false) }
     var showTimeSlotEditor by remember { mutableStateOf(false) }
+    var showPasteJsonDialog by remember { mutableStateOf(false) }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -587,6 +590,16 @@ fun MoreHubScreen(
                         }
 
                         OutlinedButton(
+                            onClick = { showPasteJsonDialog = true },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Rounded.ContentPasteGo, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("粘贴 JSON 文本导入（支持剪贴板一键读取）")
+                        }
+
+                        OutlinedButton(
                             onClick = {
                                 exportIcsLauncher.launch("${scheduleData.schedule.name}.ics")
                             },
@@ -610,6 +623,17 @@ fun MoreHubScreen(
                 onCreateSchedule(name, role, extra, weekend, demo)
                 showCreateScheduleDialog = false
             }
+        )
+    }
+
+    if (showPasteJsonDialog) {
+        PasteJsonImportDialog(
+            onDismiss = { showPasteJsonDialog = false },
+            onImport = { rawJson ->
+                onImportBackupJson(rawJson)
+                showPasteJsonDialog = false
+            },
+            onNotify = onNotify
         )
     }
 
@@ -869,4 +893,93 @@ private fun TimeSlotEditorSheet(
             }
         }
     }
+}
+
+@Composable
+private fun PasteJsonImportDialog(
+    onDismiss: () -> Unit,
+    onImport: (String) -> Unit,
+    onNotify: (String) -> Unit
+) {
+    val context = LocalContext.current
+    var jsonText by remember { mutableStateOf("") }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("粘贴 JSON 导入课表") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "可直接粘贴拾光课表 JSON 文本（即使包含 ```json 代码块标记也能自动识别）。",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                OutlinedButton(
+                    onClick = {
+                        val clipboard = context.getSystemService(ClipboardManager::class.java)
+                        val clipText = clipboard?.primaryClip
+                            ?.takeIf { it.itemCount > 0 }
+                            ?.getItemAt(0)
+                            ?.coerceToText(context)
+                            ?.toString()
+                            .orEmpty()
+                        if (clipText.isNotBlank()) {
+                            jsonText = clipText
+                            errorMessage = null
+                        } else {
+                            onNotify("剪贴板为空，请先复制课表 JSON")
+                        }
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Rounded.ContentPasteGo, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("从剪贴板一键粘贴")
+                }
+
+                OutlinedTextField(
+                    value = jsonText,
+                    onValueChange = {
+                        jsonText = it
+                        errorMessage = null
+                    },
+                    label = { Text("课表 JSON 内容") },
+                    placeholder = { Text("{\"schemaVersion\": 1, \"schedule\": ...}") },
+                    minLines = 6,
+                    maxLines = 10,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                if (errorMessage != null) {
+                    Text(
+                        text = errorMessage!!,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val parsed = ExportEngine.importFromJson(jsonText)
+                    if (parsed.isSuccess) {
+                        onImport(jsonText)
+                    } else {
+                        errorMessage = "JSON 格式校验失败：${parsed.exceptionOrNull()?.localizedMessage ?: "请检查内容是否完整"}"
+                    }
+                },
+                enabled = jsonText.isNotBlank()
+            ) {
+                Text("确认导入")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("取消") }
+        }
+    )
 }

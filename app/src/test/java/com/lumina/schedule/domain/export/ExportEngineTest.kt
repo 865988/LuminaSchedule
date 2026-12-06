@@ -40,6 +40,14 @@ class ExportEngineTest {
     }
 
     @Test
+    fun jsonImportStripsMarkdownCodeFences() {
+        val rawJson = ExportEngine.exportToJson(sampleFullData())
+        val wrapped = "```json\n$rawJson\n```"
+        val decoded = ExportEngine.importFromJson(wrapped).getOrThrow()
+        assertEquals("中小学教师 · 数学组", decoded.schedule.name)
+    }
+
+    @Test
     fun icsExportProducesValidRfc5545CalendarEvents() {
         val ics = ExportEngine.exportToIcs(sampleFullData())
         assertTrue(ics.contains("BEGIN:VCALENDAR"))

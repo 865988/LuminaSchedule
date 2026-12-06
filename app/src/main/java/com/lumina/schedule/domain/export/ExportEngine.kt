@@ -74,7 +74,13 @@ object ExportEngine {
 
     fun importFromJson(rawJson: String): Result<LuminaBackupPayload> {
         return runCatching {
-            val payload = json.decodeFromString<LuminaBackupPayload>(rawJson)
+            val cleaned = rawJson.trim()
+                .removePrefix("```json")
+                .removePrefix("```JSON")
+                .removePrefix("```")
+                .removeSuffix("```")
+                .trim()
+            val payload = json.decodeFromString<LuminaBackupPayload>(cleaned)
             require(payload.schedule.name.isNotBlank()) { "课表名称为空" }
             require(payload.timeSlots.isNotEmpty()) { "作息时间表为空" }
             payload
