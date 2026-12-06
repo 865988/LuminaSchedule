@@ -27,7 +27,7 @@ data class AppearanceSettings(
     val cardCornerRadiusDp: Float = 12f,
     val fontScale: Float = 1.0f,
     val showGridLines: Boolean = true,
-    val showNonCurrentWeek: Boolean = true,
+    val showNonCurrentWeek: Boolean = false,
     val showCardNote: Boolean = true,
     val onboardingCompleted: Boolean = false
 )
@@ -64,7 +64,7 @@ class AppearancePreferences(private val context: Context) {
             cardCornerRadiusDp = (prefs[Keys.CARD_CORNER_RADIUS_DP] ?: 12f).coerceIn(6f, 20f),
             fontScale = (prefs[Keys.FONT_SCALE] ?: 1.0f).coerceIn(0.85f, 1.20f),
             showGridLines = prefs[Keys.SHOW_GRID_LINES] ?: true,
-            showNonCurrentWeek = prefs[Keys.SHOW_NON_CURRENT_WEEK] ?: true,
+            showNonCurrentWeek = prefs[Keys.SHOW_NON_CURRENT_WEEK] ?: false,
             showCardNote = prefs[Keys.SHOW_CARD_NOTE] ?: true,
             onboardingCompleted = prefs[Keys.ONBOARDING_COMPLETED] ?: false
         )
