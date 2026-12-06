@@ -20,7 +20,8 @@ data class PositionedSession(
     val isCurrentWeek: Boolean,
     val columnIndex: Int,
     val columnCount: Int,
-    val hasConflict: Boolean
+    val hasConflict: Boolean,
+    val hiddenOverlapCount: Int = 0
 )
 
 data class TodaySessionItem(
@@ -173,14 +174,45 @@ object ScheduleEngine {
 
         // If an active session overlaps a non-current-week session, prefer showing active ones prominently;
         // if multiple active sessions overlap, place them side by side with conflict badges.
-        val filtered = dayItems.filter { item ->
-            if (item.isCurrentWeek) true
-            else dayItems.none { other ->
-                other.isCurrentWeek &&
-                    other.session.startSlot <= item.session.endSlot &&
+        val activeItems = dayItems.filter { it.isCurrentWeek }
+        val nonActiveCandidates = dayItems.filter { item ->
+            !item.isCurrentWeek && activeItems.none { other ->
+                other.session.startSlot <= item.session.endSlot &&
                     item.session.startSlot <= other.session.endSlot
             }
         }
+
+        // Collapse overlapping non-current-week items so 3-5 staggered courses don't squish into unreadable slivers.
+        // Prefer the earliest upcoming session (>= weekNumber), then earliest overall week.
+        fun nextWeekSortKey(session: CourseSessionEntity): Int {
+            val activeWeeks = (1..30).filter { isSessionActiveInWeek(session, it) }
+            val upcoming = activeWeeks.firstOrNull { it >= weekNumber }
+            return upcoming ?: ((activeWeeks.firstOrNull() ?: 99) + 100)
+        }
+
+        val sortedNonActive = nonActiveCandidates.sortedWith(
+            compareBy<RawItem> { nextWeekSortKey(it.session) }
+                .thenBy { it.session.startSlot }
+                .thenByDescending { it.session.endSlot - it.session.startSlot }
+        )
+        val keptNonActive = mutableListOf<RawItem>()
+        val hiddenCountMap = mutableMapOf<Int, Int>() // index in keptNonActive -> hidden overlap count
+
+        for (candidate in sortedNonActive) {
+            val overlapIdx = keptNonActive.indexOfFirst { rep ->
+                rep.session.startSlot <= candidate.session.endSlot &&
+                    candidate.session.startSlot <= rep.session.endSlot
+            }
+            if (overlapIdx == -1) {
+                keptNonActive += candidate
+            } else {
+                hiddenCountMap[overlapIdx] = (hiddenCountMap[overlapIdx] ?: 0) + 1
+            }
+        }
+
+        data class LayoutNode(val raw: RawItem, val hiddenCount: Int)
+        val filtered = activeItems.map { LayoutNode(it, 0) } +
+            keptNonActive.mapIndexed { idx, raw -> LayoutNode(raw, hiddenCountMap[idx] ?: 0) }
 
         // Connected components by slot overlap
         val visited = BooleanArray(filtered.size)
@@ -188,7 +220,7 @@ object ScheduleEngine {
 
         for (i in filtered.indices) {
             if (visited[i]) continue
-            val component = mutableListOf<RawItem>()
+            val component = mutableListOf<LayoutNode>()
             val queue = ArrayDeque<Int>()
             queue.add(i)
             visited[i] = true
@@ -200,8 +232,8 @@ object ScheduleEngine {
                 for (j in filtered.indices) {
                     if (!visited[j]) {
                         val other = filtered[j]
-                        if (cur.session.startSlot <= other.session.endSlot &&
-                            other.session.startSlot <= cur.session.endSlot
+                        if (cur.raw.session.startSlot <= other.raw.session.endSlot &&
+                            other.raw.session.startSlot <= cur.raw.session.endSlot
                         ) {
                             visited[j] = true
                             queue.add(j)
@@ -211,32 +243,33 @@ object ScheduleEngine {
             }
 
             // Greedy interval graph coloring to assign columns
-            val sortedComp = component.sortedBy { it.session.startSlot }
+            val sortedComp = component.sortedBy { it.raw.session.startSlot }
             val columnEndSlots = mutableListOf<Int>()
-            val assigned = mutableListOf<Pair<RawItem, Int>>()
+            val assigned = mutableListOf<Pair<LayoutNode, Int>>()
 
-            for (item in sortedComp) {
-                var col = columnEndSlots.indexOfFirst { endSlot -> endSlot < item.session.startSlot }
+            for (node in sortedComp) {
+                var col = columnEndSlots.indexOfFirst { endSlot -> endSlot < node.raw.session.startSlot }
                 if (col == -1) {
                     col = columnEndSlots.size
-                    columnEndSlots += item.session.endSlot
+                    columnEndSlots += node.raw.session.endSlot
                 } else {
-                    columnEndSlots[col] = item.session.endSlot
+                    columnEndSlots[col] = node.raw.session.endSlot
                 }
-                assigned += item to col
+                assigned += node to col
             }
 
             val totalCols = columnEndSlots.size.coerceAtLeast(1)
-            val activeConflict = totalCols > 1 && component.count { it.isCurrentWeek } > 1
+            val activeConflict = totalCols > 1 && component.count { it.raw.isCurrentWeek } > 1
 
-            for ((item, col) in assigned) {
+            for ((node, col) in assigned) {
                 positioned += PositionedSession(
-                    course = item.course,
-                    session = item.session,
-                    isCurrentWeek = item.isCurrentWeek,
+                    course = node.raw.course,
+                    session = node.raw.session,
+                    isCurrentWeek = node.raw.isCurrentWeek,
                     columnIndex = col,
                     columnCount = totalCols,
-                    hasConflict = activeConflict && item.isCurrentWeek
+                    hasConflict = activeConflict && node.raw.isCurrentWeek,
+                    hiddenOverlapCount = node.hiddenCount
                 )
             }
         }
@@ -394,6 +427,7 @@ object ScheduleEngine {
             .replace("至", "-")
             .replace("（", "(")
             .replace("）", ")")
+            .replace("第", "")
             .replace("周", "")
             .trim()
         if (cleaned.isBlank()) return emptySet()
@@ -559,5 +593,32 @@ object ScheduleEngine {
             prevSection = section
         }
         return rows
+    }
+
+    /**
+     * Shifts start/end times of slots belonging to [targetSections] by [deltaMinutes]
+     * (e.g., -30 for Winter schedule, +30 for Summer schedule), clamped to 00:00..23:59.
+     */
+    fun shiftTimeSlots(
+        slots: List<TimeSlotEntity>,
+        targetSections: Set<com.lumina.schedule.data.local.entity.SlotSection>,
+        deltaMinutes: Int
+    ): List<TimeSlotEntity> {
+        if (deltaMinutes == 0 || targetSections.isEmpty()) return slots
+        fun shiftHHmm(hhmm: String): String {
+            val t = parseLocalTime(hhmm)
+            val totalMins = (t.hour * 60 + t.minute + deltaMinutes).coerceIn(0, 23 * 60 + 59)
+            return "%02d:%02d".format(totalMins / 60, totalMins % 60)
+        }
+        return slots.map { slot ->
+            if (slot.section in targetSections) {
+                slot.copy(
+                    startTime = shiftHHmm(slot.startTime),
+                    endTime = shiftHHmm(slot.endTime)
+                )
+            } else {
+                slot
+            }
+        }
     }
 }

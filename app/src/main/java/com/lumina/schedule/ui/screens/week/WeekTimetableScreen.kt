@@ -481,7 +481,11 @@ private fun WeekGridPage(
         // Scrollable Grid Body
         val scrollState = rememberScrollState()
 
-        Box(
+        val unscheduledCourses = remember(scheduleData.courses) {
+            scheduleData.courses.filter { it.sessions.isEmpty() }
+        }
+
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(scrollState)
@@ -674,6 +678,71 @@ private fun WeekGridPage(
                     }
                 }
             }
+
+            if (unscheduledCourses.isNotEmpty()) {
+                Spacer(Modifier.height(12.dp))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp, vertical = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "其他课程 / 实践与网课（${unscheduledCourses.size}）",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    unscheduledCourses.forEach { cws ->
+                        val c = cws.course
+                        val cardColor = Color(c.colorArgb).copy(alpha = appearance.cardOpacity)
+                        val textColor = MorandiCoursePalette.contentColorFor(c.colorArgb)
+                        val borderColor = MorandiCoursePalette.accentBorderFor(c.colorArgb)
+                        val meta = listOfNotNull(
+                            c.teacher.takeIf { it.isNotBlank() },
+                            c.targetClass.takeIf { schedule.roleType == ScheduleRole.TEACHER && it.isNotBlank() },
+                            c.location.takeIf { it.isNotBlank() }?.let { "@$it" },
+                            c.credits.takeIf { it > 0f }?.let { "${it}学分" }
+                        ).joinToString(" · ")
+                        Surface(
+                            shape = RoundedCornerShape(appearance.cardCornerRadiusDp.dp),
+                            color = cardColor,
+                            border = BorderStroke(1.dp, borderColor),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(appearance.cardCornerRadiusDp.dp))
+                                .clickable { onTapCourse(c.id) }
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Text(
+                                    text = c.name,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = textColor
+                                )
+                                if (meta.isNotBlank()) {
+                                    Text(
+                                        text = meta,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = textColor.copy(alpha = 0.85f)
+                                    )
+                                }
+                                if (c.note.isNotBlank()) {
+                                    Text(
+                                        text = c.note,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = textColor.copy(alpha = 0.76f)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                }
+            }
         }
     }
 }
@@ -807,6 +876,21 @@ private fun CourseGridCard(
                         .clip(CircleShape)
                         .background(Color(0xFFE05D5D))
                 )
+            } else if (item.hiddenOverlapCount > 0) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f))
+                        .padding(horizontal = 4.dp, vertical = 1.dp)
+                ) {
+                    Text(
+                        text = "+${item.hiddenOverlapCount}",
+                        style = MaterialTheme.typography.labelMedium.copy(fontSize = 8.5.sp, lineHeight = 10.sp),
+                        fontWeight = FontWeight.Bold,
+                        color = fgColor
+                    )
+                }
             }
         }
     }

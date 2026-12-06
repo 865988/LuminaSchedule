@@ -1069,6 +1069,71 @@ private fun TimeSlotEditorSheet(
                 }
             }
 
+            // Summer / Winter seasonal shift panel
+            var shiftIncludeEvening by remember { mutableStateOf(false) }
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.08f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("夏令 / 冬令一键偏移", style = MaterialTheme.typography.labelLarge)
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            FilterChip(
+                                selected = !shiftIncludeEvening,
+                                onClick = { shiftIncludeEvening = false },
+                                label = { Text("仅下午", style = MaterialTheme.typography.labelMedium) }
+                            )
+                            FilterChip(
+                                selected = shiftIncludeEvening,
+                                onClick = { shiftIncludeEvening = true },
+                                label = { Text("下午+晚间", style = MaterialTheme.typography.labelMedium) }
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        val targetSections = if (shiftIncludeEvening) {
+                            setOf(SlotSection.AFTERNOON, SlotSection.EVENING)
+                        } else {
+                            setOf(SlotSection.AFTERNOON)
+                        }
+                        FilledTonalButton(
+                            onClick = {
+                                val shifted = ScheduleEngine.shiftTimeSlots(slots.toList(), targetSections, -30)
+                                slots.clear()
+                                slots.addAll(shifted)
+                            },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text("冬令时 (-30分)", style = MaterialTheme.typography.labelMedium)
+                        }
+                        FilledTonalButton(
+                            onClick = {
+                                val shifted = ScheduleEngine.shiftTimeSlots(slots.toList(), targetSections, +30)
+                                slots.clear()
+                                slots.addAll(shifted)
+                            },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text("夏令时 (+30分)", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                }
+            }
+
             // Smart auto-generator panel
             var classDuration by remember { mutableIntStateOf(45) }
             var shortBreak by remember { mutableIntStateOf(10) }

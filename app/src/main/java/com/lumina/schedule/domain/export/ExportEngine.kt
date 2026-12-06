@@ -88,6 +88,7 @@ object ExportEngine {
    - 连续周次可设 weekMode="ALL"/"ODD"/"EVEN" 并填 startWeek 与 endWeek。
 6. 同一格子若存在不同周次的另一门课（如第 10 周劳动教育），请分别作为独立课程条目输出，不要遗漏。
 7. 教师课表请将授课班级填入 targetClass；同一学科教不同班级时建议拆分为独立条目并配不同颜色。
+8. 表底「实践课程 / 其他课程 / 网课」等无固定星期节次的课程，请同样输出到 courses 中，设 "sessions": [] 并在 note 中注明周次与说明（如 "6-7周 / 实践周"）。
 
 【JSON 模板】
 {

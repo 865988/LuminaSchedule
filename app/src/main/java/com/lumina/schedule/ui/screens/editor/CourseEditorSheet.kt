@@ -308,6 +308,21 @@ fun CourseEditorSheet(
             // Sessions header
             Text("上课时间", style = MaterialTheme.typography.titleMedium)
 
+            if (sessions.isEmpty()) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "当前无固定上课节次（如实践周、网课），保存后将展示在周课表底部的「其他课程 / 实践与网课」区域。",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
+            }
+
             // Session cards
             sessions.forEachIndexed { index, session ->
                 SessionEditorCard(
@@ -316,7 +331,7 @@ fun CourseEditorSheet(
                     timeSlots = timeSlots,
                     totalWeeks = schedule.totalWeeks,
                     showWeekRule = schedule.roleType != ScheduleRole.K12_STUDENT || schedule.totalWeeks > 1,
-                    canRemove = sessions.size > 1,
+                    canRemove = true,
                     onUpdate = { updated -> sessions[index] = updated },
                     onRemove = { sessions.removeAt(index) }
                 )
@@ -342,7 +357,7 @@ fun CourseEditorSheet(
             ) {
                 Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("再添加一个上课时段（一周上多次）")
+                Text(if (sessions.isEmpty()) "添加固定上课时段" else "再添加一个上课时段（一周上多次）")
             }
 
             // Conflict warning banner (non-blocking — user can still save & view side-by-side)
