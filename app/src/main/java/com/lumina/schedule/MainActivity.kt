@@ -125,7 +125,7 @@ fun LuminaAppRoot(viewModel: LuminaViewModel = viewModel()) {
                         bottomBar = {
                             FloatingGlassBottomBar(
                                 currentTab = currentTab,
-                                solidSurface = currentTab == MainTab.MORE,
+                                solidSurface = currentTab == MainTab.MORE || currentTab == MainTab.APPEARANCE,
                                 onSelectTab = { currentTab = it }
                             )
                         }

@@ -743,19 +743,8 @@ fun MoreHubScreen(
                 }
             },
             dismissButton = {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    TextButton(
-                        onClick = {
-                            val intent = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(info.htmlUrl))
-                            runCatching { context.startActivity(intent) }
-                            availableUpdate = null
-                        }
-                    ) {
-                        Text("发布页")
-                    }
-                    TextButton(onClick = { availableUpdate = null }) {
-                        Text("稍后")
-                    }
+                TextButton(onClick = { availableUpdate = null }) {
+                    Text("稍后")
                 }
             }
         )
