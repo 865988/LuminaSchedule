@@ -72,20 +72,237 @@ object ExportEngine {
         return json.encodeToString(payload)
     }
 
+    const val AI_IMAGE_IMPORT_PROMPT: String = """请识别图片中的课程表，并严格按照以下 JSON 格式输出（不要输出多余解释，只输出 JSON 代码块）：
+
+【填写规则】
+1. schedule.roleType 只能取："K12_STUDENT"（中小学）、"UNIVERSITY_STUDENT"（大学/研究生）、"TEACHER"（教师）。
+2. schedule.semesterStartDate 格式为 "yyyy-MM-dd"，根据图中周次与日期反推第 1 周周一；无日期则填本学期开学周一。
+3. timeSlots 按图片左侧节次顺序填写：slotIndex 从 1 递增；section 取 "MORNING_EXTRA" / "MORNING" / "AFTERNOON" / "EVENING"；startTime 与 endTime 为 "HH:mm"。
+4. courses 中同名课程合并为一项，多时段放入 sessions：
+   - colorArgb 可填莫兰迪十六进制色值（如 "#89A3BC"、"#D69FA6"、"#8FB3A0"、"#DAB792"、"#A69BC4"、"#D2C088"）；
+   - dayOfWeek：1=周一 .. 7=周日；startSlot/endSlot 对应 slotIndex；
+   - locationOverride 填该时段教室；
+   - weekMode 取 "ALL"（每周）/"ODD"（单周）/"EVEN"（双周）/"CUSTOM"（自定义，customWeeksCsv 填如 "1,3,5"）。
+5. 教师课表请将授课班级填入 targetClass。
+
+【JSON 模板】
+{
+  "schemaVersion": 1,
+  "schedule": {
+    "name": "学校或学期名称",
+    "roleType": "UNIVERSITY_STUDENT",
+    "semesterStartDate": "2026-08-31",
+    "totalWeeks": 18,
+    "showWeekend": false
+  },
+  "timeSlots": [
+    { "slotIndex": 1, "label": "1", "section": "MORNING", "startTime": "08:30", "endTime": "09:15" }
+  ],
+  "courses": [
+    {
+      "course": {
+        "name": "课程名",
+        "teacher": "任课老师",
+        "targetClass": "",
+        "location": "默认教室",
+        "credits": 0.0,
+        "colorArgb": "#89A3BC",
+        "note": ""
+      },
+      "sessions": [
+        {
+          "dayOfWeek": 1,
+          "startSlot": 1,
+          "endSlot": 2,
+          "locationOverride": "具体教室",
+          "weekMode": "ALL",
+          "startWeek": 1,
+          "endWeek": 18,
+          "customWeeksCsv": ""
+        }
+      ]
+    }
+  ]
+}"""
+
     fun importFromJson(rawJson: String): Result<LuminaBackupPayload> {
         return runCatching {
-            val cleaned = rawJson.trim()
-                .removePrefix("```json")
-                .removePrefix("```JSON")
-                .removePrefix("```")
-                .removeSuffix("```")
-                .trim()
-            val payload = json.decodeFromString<LuminaBackupPayload>(cleaned)
-            require(payload.schedule.name.isNotBlank()) { "课表名称为空" }
-            require(payload.timeSlots.isNotEmpty()) { "作息时间表为空" }
-            payload
+            val extracted = extractJsonObject(rawJson)
+            val root = json.parseToJsonElement(extracted) as? kotlinx.serialization.json.JsonObject
+                ?: error("未找到有效的 JSON 对象")
+
+            val scheduleObj = root["schedule"] as? kotlinx.serialization.json.JsonObject
+                ?: error("缺少 schedule 字段")
+            val scheduleName = scheduleObj.str("name").ifBlank { error("课表名称为空") }
+            val roleType = runCatching {
+                com.lumina.schedule.data.local.entity.ScheduleRole.valueOf(
+                    scheduleObj.str("roleType").uppercase()
+                )
+            }.getOrDefault(com.lumina.schedule.data.local.entity.ScheduleRole.UNIVERSITY_STUDENT)
+
+            val schedule = ScheduleEntity(
+                id = 0L,
+                name = scheduleName,
+                roleType = roleType,
+                semesterStartDate = scheduleObj.str("semesterStartDate")
+                    .ifBlank { LocalDate.now().toString() },
+                totalWeeks = scheduleObj.int("totalWeeks", 18).coerceIn(1, 30),
+                showWeekend = scheduleObj.bool("showWeekend", false),
+                showMorningEvening = scheduleObj.bool("showMorningEvening", false),
+                reminderEnabled = scheduleObj.bool("reminderEnabled", true),
+                reminderLeadMinutes = scheduleObj.int("reminderLeadMinutes", 15).coerceIn(1, 120),
+                isActive = true
+            )
+
+            val slotsArray = root["timeSlots"] as? kotlinx.serialization.json.JsonArray
+                ?: error("缺少 timeSlots 作息时间表")
+            val timeSlots = slotsArray.mapIndexed { idx, el ->
+                val obj = el as? kotlinx.serialization.json.JsonObject
+                    ?: error("第 ${idx + 1} 个作息节次格式无效")
+                val slotIndex = obj.int("slotIndex", idx + 1)
+                val section = runCatching {
+                    com.lumina.schedule.data.local.entity.SlotSection.valueOf(
+                        obj.str("section").uppercase()
+                    )
+                }.getOrDefault(com.lumina.schedule.data.local.entity.SlotSection.MORNING)
+                TimeSlotEntity(
+                    id = 0L,
+                    scheduleId = 0L,
+                    slotIndex = slotIndex,
+                    label = obj.str("label").ifBlank { slotIndex.toString() },
+                    section = section,
+                    startTime = obj.str("startTime").ifBlank { "08:00" },
+                    endTime = obj.str("endTime").ifBlank { "08:45" }
+                )
+            }
+            require(timeSlots.isNotEmpty()) { "作息时间表为空" }
+
+            val coursesArray = root["courses"] as? kotlinx.serialization.json.JsonArray
+                ?: kotlinx.serialization.json.JsonArray(emptyList())
+            val courses = coursesArray.mapIndexedNotNull { idx, el ->
+                val itemObj = el as? kotlinx.serialization.json.JsonObject ?: return@mapIndexedNotNull null
+                // Support both standard {"course": {...}, "sessions": [...]} and flat AI shorthand {"name": ..., "sessions": [...]}
+                val courseObj = (itemObj["course"] as? kotlinx.serialization.json.JsonObject) ?: itemObj
+                val courseName = courseObj.str("name").ifBlank { return@mapIndexedNotNull null }
+                val colorArgb = parseFlexibleColorArgb(
+                    courseObj["colorArgb"] ?: courseObj["color"],
+                    fallback = MorandiCoursePalette.colorAt(idx)
+                )
+                val courseEntity = CourseEntity(
+                    id = 0L,
+                    scheduleId = 0L,
+                    name = courseName,
+                    teacher = courseObj.str("teacher"),
+                    targetClass = courseObj.str("targetClass"),
+                    location = courseObj.str("location"),
+                    credits = courseObj.float("credits", 0f),
+                    colorArgb = colorArgb,
+                    note = courseObj.str("note")
+                )
+
+                val sessionsArray = itemObj["sessions"] as? kotlinx.serialization.json.JsonArray
+                    ?: kotlinx.serialization.json.JsonArray(emptyList())
+                val sessions = sessionsArray.mapNotNull { sEl ->
+                    val sObj = sEl as? kotlinx.serialization.json.JsonObject ?: return@mapNotNull null
+                    val startSlot = sObj.int("startSlot", 1).coerceAtLeast(1)
+                    val endSlot = sObj.int("endSlot", startSlot).coerceAtLeast(startSlot)
+                    val weekMode = runCatching {
+                        com.lumina.schedule.data.local.entity.WeekMode.valueOf(
+                            sObj.str("weekMode").uppercase()
+                        )
+                    }.getOrDefault(com.lumina.schedule.data.local.entity.WeekMode.ALL)
+                    val startW = sObj.int("startWeek", 1).coerceAtLeast(1)
+                    val endW = sObj.int("endWeek", schedule.totalWeeks).coerceAtLeast(startW)
+                    CourseSessionEntity(
+                        id = 0L,
+                        courseId = 0L,
+                        dayOfWeek = sObj.int("dayOfWeek", 1).coerceIn(1, 7),
+                        startSlot = startSlot,
+                        endSlot = endSlot,
+                        locationOverride = sObj.str("locationOverride"),
+                        weekMode = weekMode,
+                        startWeek = startW,
+                        endWeek = endW,
+                        customWeeksCsv = sObj.str("customWeeksCsv")
+                    )
+                }
+
+                val notesArray = itemObj["notes"] as? kotlinx.serialization.json.JsonArray
+                    ?: kotlinx.serialization.json.JsonArray(emptyList())
+                val notes = notesArray.mapNotNull { nEl ->
+                    val nObj = nEl as? kotlinx.serialization.json.JsonObject ?: return@mapNotNull null
+                    val content = nObj.str("content").ifBlank { return@mapNotNull null }
+                    SessionNoteEntity(
+                        id = 0L,
+                        courseId = 0L,
+                        dateIso = nObj.str("dateIso"),
+                        content = content,
+                        isDone = nObj.bool("isDone", false)
+                    )
+                }
+
+                BackupCourseBundle(course = courseEntity, sessions = sessions, notes = notes)
+            }
+
+            LuminaBackupPayload(
+                schemaVersion = root.int("schemaVersion", 1),
+                exportedAt = root.str("exportedAt").ifBlank { LocalDateTime.now().toString() },
+                schedule = schedule,
+                timeSlots = timeSlots,
+                courses = courses
+            )
         }
     }
+
+    private fun extractJsonObject(raw: String): String {
+        val trimmed = raw.trim()
+            .removePrefix("```json")
+            .removePrefix("```JSON")
+            .removePrefix("```")
+            .removeSuffix("```")
+            .trim()
+        val firstBrace = trimmed.indexOf('{')
+        val lastBrace = trimmed.lastIndexOf('}')
+        if (firstBrace in 0 until lastBrace) {
+            return trimmed.substring(firstBrace, lastBrace + 1)
+        }
+        return trimmed
+    }
+
+    private fun parseFlexibleColorArgb(
+        element: kotlinx.serialization.json.JsonElement?,
+        fallback: Int
+    ): Int {
+        val primitive = element as? kotlinx.serialization.json.JsonPrimitive ?: return fallback
+        val content = primitive.content.trim()
+        content.toIntOrNull()?.let { return it }
+        if (content.startsWith("#")) {
+            val hex = content.removePrefix("#")
+            val parsed = when (hex.length) {
+                6 -> ("FF$hex").toLongOrNull(16)
+                8 -> hex.toLongOrNull(16)
+                else -> null
+            }
+            if (parsed != null) return parsed.toInt()
+        }
+        return fallback
+    }
+
+    private fun kotlinx.serialization.json.JsonObject.str(key: String): String =
+        (this[key] as? kotlinx.serialization.json.JsonPrimitive)
+            ?.takeIf { it.isString || it.content != "null" }
+            ?.content
+            ?.trim()
+            .orEmpty()
+
+    private fun kotlinx.serialization.json.JsonObject.int(key: String, default: Int): Int =
+        (this[key] as? kotlinx.serialization.json.JsonPrimitive)?.content?.toIntOrNull() ?: default
+
+    private fun kotlinx.serialization.json.JsonObject.float(key: String, default: Float): Float =
+        (this[key] as? kotlinx.serialization.json.JsonPrimitive)?.content?.toFloatOrNull() ?: default
+
+    private fun kotlinx.serialization.json.JsonObject.bool(key: String, default: Boolean): Boolean =
+        (this[key] as? kotlinx.serialization.json.JsonPrimitive)?.content?.toBooleanStrictOrNull() ?: default
 
     /**
      * Generates a standard RFC 5545 iCalendar (.ics) string for all courses across all active weeks.

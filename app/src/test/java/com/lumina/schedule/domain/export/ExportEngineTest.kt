@@ -48,6 +48,45 @@ class ExportEngineTest {
     }
 
     @Test
+    fun jsonImportHandlesLenientAiOutputWithHexColorsAndProse() {
+        val aiResponse = """
+            好的，已为您识别课表图片，请复制以下 JSON 导入拾光课表：
+            ```json
+            {
+              "schedule": {
+                "name": "AI 识别课表",
+                "roleType": "UNIVERSITY_STUDENT",
+                "semesterStartDate": "2026-08-31"
+              },
+              "timeSlots": [
+                { "slotIndex": 1, "startTime": "08:30", "endTime": "09:15" },
+                { "slotIndex": 2, "startTime": "09:25", "endTime": "10:10" }
+              ],
+              "courses": [
+                {
+                  "name": "基础化学",
+                  "teacher": "王盼盼",
+                  "colorArgb": "#C78F9B",
+                  "sessions": [
+                    { "dayOfWeek": 2, "startSlot": 1, "endSlot": 2, "locationOverride": "西主教503" }
+                  ]
+                }
+              ]
+            }
+            ```
+            祝您学习愉快！
+        """.trimIndent()
+
+        val decoded = ExportEngine.importFromJson(aiResponse).getOrThrow()
+        assertEquals("AI 识别课表", decoded.schedule.name)
+        assertEquals(2, decoded.timeSlots.size)
+        assertEquals(1, decoded.courses.size)
+        assertEquals("基础化学", decoded.courses.first().course.name)
+        assertEquals(0xFFC78F9B.toInt(), decoded.courses.first().course.colorArgb)
+        assertEquals("西主教503", decoded.courses.first().sessions.first().locationOverride)
+    }
+
+    @Test
     fun icsExportProducesValidRfc5545CalendarEvents() {
         val ics = ExportEngine.exportToIcs(sampleFullData())
         assertTrue(ics.contains("BEGIN:VCALENDAR"))

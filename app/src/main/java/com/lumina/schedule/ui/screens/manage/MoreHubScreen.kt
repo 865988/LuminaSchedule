@@ -596,7 +596,7 @@ fun MoreHubScreen(
                         ) {
                             Icon(Icons.Rounded.ContentPasteGo, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("粘贴 JSON 文本导入（支持剪贴板一键读取）")
+                            Text("AI 识图 / 粘贴 JSON 导入")
                         }
 
                         OutlinedButton(
@@ -907,37 +907,59 @@ private fun PasteJsonImportDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("粘贴 JSON 导入课表") },
+        title = { Text("AI 识图 / 粘贴 JSON 导入") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "可直接粘贴拾光课表 JSON 文本（即使包含 ```json 代码块标记也能自动识别）。",
+                    text = "点下方「复制 AI 提示词」发给任意识图 AI（豆包/Kimi/ChatGPT 等）并附上你的课表截图，复制 AI 返回的内容即可直接导入。",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
-                OutlinedButton(
-                    onClick = {
-                        val clipboard = context.getSystemService(ClipboardManager::class.java)
-                        val clipText = clipboard?.primaryClip
-                            ?.takeIf { it.itemCount > 0 }
-                            ?.getItemAt(0)
-                            ?.coerceToText(context)
-                            ?.toString()
-                            .orEmpty()
-                        if (clipText.isNotBlank()) {
-                            jsonText = clipText
-                            errorMessage = null
-                        } else {
-                            onNotify("剪贴板为空，请先复制课表 JSON")
-                        }
-                    },
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(Icons.Rounded.ContentPasteGo, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("从剪贴板一键粘贴")
+                    OutlinedButton(
+                        onClick = {
+                            val clipboard = context.getSystemService(ClipboardManager::class.java)
+                            clipboard?.setPrimaryClip(
+                                android.content.ClipData.newPlainText(
+                                    "LuminaSchedule AI Prompt",
+                                    ExportEngine.AI_IMAGE_IMPORT_PROMPT
+                                )
+                            )
+                            onNotify("已复制 AI 识图提示词！发给任意 AI + 课表截图即可生成 JSON")
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("复制 AI 提示词", style = MaterialTheme.typography.labelMedium)
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            val clipboard = context.getSystemService(ClipboardManager::class.java)
+                            val clipText = clipboard?.primaryClip
+                                ?.takeIf { it.itemCount > 0 }
+                                ?.getItemAt(0)
+                                ?.coerceToText(context)
+                                ?.toString()
+                                .orEmpty()
+                            if (clipText.isNotBlank()) {
+                                jsonText = clipText
+                                errorMessage = null
+                            } else {
+                                onNotify("剪贴板为空，请先复制课表 JSON")
+                            }
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("粘贴剪贴板", style = MaterialTheme.typography.labelMedium)
+                    }
                 }
 
                 OutlinedTextField(
@@ -946,7 +968,7 @@ private fun PasteJsonImportDialog(
                         jsonText = it
                         errorMessage = null
                     },
-                    label = { Text("课表 JSON 内容") },
+                    label = { Text("课表 JSON 内容（自动兼容代码块与前后文字）") },
                     placeholder = { Text("{\"schemaVersion\": 1, \"schedule\": ...}") },
                     minLines = 6,
                     maxLines = 10,
