@@ -311,7 +311,14 @@ fun CourseEditorSheet(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text("上课时段（支持一课多时段）", style = MaterialTheme.typography.titleMedium)
+                Column {
+                    Text("上课时间", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        text = "连堂请把起止节次设连续；一周上多次可点右侧新增",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
                 OutlinedButton(
                     onClick = {
                         sessions.add(
@@ -328,7 +335,7 @@ fun CourseEditorSheet(
                 ) {
                     Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("新增时段")
+                    Text("新增一次")
                 }
             }
 
@@ -493,38 +500,99 @@ private fun SessionEditorCard(
                 }
             }
 
-            // Start & End slot steppers
+            // Clickable summary pill opening 3-column Apple-style wheel picker
+            var showSlotWheel by remember { mutableStateOf(false) }
+            val fullDayNames = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
+            val dayFull = fullDayNames.getOrElse(session.dayOfWeek - 1) { "周一" }
+            val startLabel = startSlotObj?.label ?: session.startSlot.toString()
+            val endLabel = endSlotObj?.label ?: session.endSlot.toString()
+            val spanCount = (session.endSlot - session.startSlot + 1).coerceAtLeast(1)
+            val timeRangeStr = if (startSlotObj != null && endSlotObj != null) {
+                "${startSlotObj.startTime} - ${endSlotObj.endTime}"
+            } else {
+                ""
+            }
+
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surface,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable { showSlotWheel = true }
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text(
+                            text = if (session.startSlot == session.endSlot) {
+                                "$dayFull · 第${startLabel}节（单节）"
+                            } else {
+                                "$dayFull · 第${startLabel} - ${endLabel}节（连堂${spanCount}节）"
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        if (timeRangeStr.isNotBlank()) {
+                            Text(
+                                text = timeRangeStr,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Text(
+                        text = "滑动修改",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+
+            // One-tap consecutive period chips (单节 / 连堂2节 / 连堂3节 / 连堂4节)
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                SlotStepper(
-                    title = "开始",
-                    slotLabel = startSlotObj?.let { "第${it.label}节 (${it.startTime})" } ?: "第${session.startSlot}节",
-                    canDec = session.startSlot > 1,
-                    canInc = session.startSlot < maxSlot,
-                    onDec = {
-                        val ns = (session.startSlot - 1).coerceAtLeast(1)
-                        onUpdate(session.copy(startSlot = ns))
-                    },
-                    onInc = {
-                        val ns = (session.startSlot + 1).coerceAtMost(maxSlot)
-                        onUpdate(session.copy(startSlot = ns, endSlot = session.endSlot.coerceAtLeast(ns)))
-                    }
-                )
-                SlotStepper(
-                    title = "结束",
-                    slotLabel = endSlotObj?.let { "第${it.label}节 (${it.endTime})" } ?: "第${session.endSlot}节",
-                    canDec = session.endSlot > session.startSlot,
-                    canInc = session.endSlot < maxSlot,
-                    onDec = {
-                        val ne = (session.endSlot - 1).coerceAtLeast(session.startSlot)
-                        onUpdate(session.copy(endSlot = ne))
-                    },
-                    onInc = {
-                        val ne = (session.endSlot + 1).coerceAtMost(maxSlot)
-                        onUpdate(session.copy(endSlot = ne))
+                listOf(1 to "单节", 2 to "连堂2节", 3 to "连堂3节", 4 to "连堂4节").forEach { (span, label) ->
+                    val targetEnd = (session.startSlot + span - 1).coerceAtMost(maxSlot)
+                    val isSelected = (session.endSlot - session.startSlot + 1) == span
+                    FilterChip(
+                        selected = isSelected,
+                        onClick = { onUpdate(session.copy(endSlot = targetEnd)) },
+                        label = { Text(label, style = MaterialTheme.typography.labelMedium) }
+                    )
+                }
+            }
+
+            if (showSlotWheel) {
+                val sortedSlots = remember(timeSlots) { timeSlots.sortedBy { it.slotIndex } }
+                val startIdx = sortedSlots.indexOfFirst { it.slotIndex == session.startSlot }.takeIf { it >= 0 } ?: 0
+                val endIdx = sortedSlots.indexOfFirst { it.slotIndex == session.endSlot }.takeIf { it >= 0 } ?: startIdx
+                com.lumina.schedule.ui.components.CourseSlotRangeWheelDialog(
+                    slotLabels = sortedSlots.map { it.label },
+                    initialDayOfWeek = session.dayOfWeek,
+                    initialStartIdx = startIdx,
+                    initialEndIdx = endIdx,
+                    onDismiss = { showSlotWheel = false },
+                    onConfirm = { pickedDay, pickedStartIdx, pickedEndIdx ->
+                        val newStart = sortedSlots.getOrNull(pickedStartIdx)?.slotIndex ?: (pickedStartIdx + 1)
+                        val newEnd = sortedSlots.getOrNull(pickedEndIdx)?.slotIndex ?: (pickedEndIdx + 1)
+                        onUpdate(
+                            session.copy(
+                                dayOfWeek = pickedDay,
+                                startSlot = newStart,
+                                endSlot = newEnd.coerceAtLeast(newStart)
+                            )
+                        )
+                        showSlotWheel = false
                     }
                 )
             }
@@ -569,44 +637,6 @@ private fun SessionEditorCard(
                     }
                 )
             }
-        }
-    }
-}
-
-@Composable
-private fun SlotStepper(
-    title: String,
-    slotLabel: String,
-    canDec: Boolean,
-    canInc: Boolean,
-    onDec: () -> Unit,
-    onInc: () -> Unit
-) {
-    Column(horizontalAlignment = Alignment.Start, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(title, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(28.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.surface)
-                    .clickable(enabled = canDec, onClick = onDec),
-                contentAlignment = Alignment.Center
-            ) { Text("-", fontWeight = FontWeight.Bold) }
-
-            Text(slotLabel, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-
-            Box(
-                modifier = Modifier
-                    .size(28.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.surface)
-                    .clickable(enabled = canInc, onClick = onInc),
-                contentAlignment = Alignment.Center
-            ) { Text("+", fontWeight = FontWeight.Bold) }
         }
     }
 }

@@ -364,6 +364,67 @@ fun TimeWheelPickerDialog(
 }
 
 /**
+ * Three-column wheel dialog for picking weekday + start period + end period (with iOS tick sound).
+ */
+@Composable
+fun CourseSlotRangeWheelDialog(
+    slotLabels: List<String>,
+    initialDayOfWeek: Int,
+    initialStartIdx: Int,
+    initialEndIdx: Int,
+    onDismiss: () -> Unit,
+    onConfirm: (dayOfWeek: Int, startIdx: Int, endIdx: Int) -> Unit
+) {
+    val dayNames = remember { listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日") }
+    val safeSlots = remember(slotLabels) {
+        if (slotLabels.isEmpty()) (1..10).map { "第${it}节" }
+        else slotLabels.map { if (it.all { ch -> ch.isDigit() }) "第${it}节" else it }
+    }
+
+    var dayIdx by remember { mutableIntStateOf((initialDayOfWeek - 1).coerceIn(0, 6)) }
+    var startIdx by remember { mutableIntStateOf(initialStartIdx.coerceIn(0, safeSlots.lastIndex)) }
+    var endIdx by remember { mutableIntStateOf(initialEndIdx.coerceIn(startIdx, safeSlots.lastIndex)) }
+
+    WheelModalContainer(
+        title = "选择上课时间与连堂节次",
+        onDismiss = onDismiss,
+        onConfirm = { onConfirm(dayIdx + 1, startIdx, endIdx.coerceAtLeast(startIdx)) }
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            WheelPickerColumn(
+                items = dayNames,
+                selectedIndex = dayIdx,
+                onSelectedIndexChange = { dayIdx = it },
+                headerLabel = "星期",
+                modifier = Modifier.weight(1f)
+            )
+            WheelPickerColumn(
+                items = safeSlots,
+                selectedIndex = startIdx,
+                onSelectedIndexChange = { next ->
+                    startIdx = next
+                    if (endIdx < next) endIdx = next
+                },
+                headerLabel = "开始",
+                modifier = Modifier.weight(1f)
+            )
+            WheelPickerColumn(
+                items = safeSlots,
+                selectedIndex = endIdx,
+                onSelectedIndexChange = { next ->
+                    endIdx = next.coerceAtLeast(startIdx)
+                },
+                headerLabel = "结束",
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+}
+
+/**
  * Chinese Lunar + Solar Perpetual Calendar (1900 - 2100) using Android 13+ native ICU ChineseCalendar.
  */
 object ChineseLunarHelper {
