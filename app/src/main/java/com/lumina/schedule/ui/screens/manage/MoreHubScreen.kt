@@ -1,0 +1,872 @@
+package com.lumina.schedule.ui.screens.manage
+
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Upload
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
+import com.lumina.schedule.data.local.entity.ScheduleEntity
+import com.lumina.schedule.data.local.entity.ScheduleFullData
+import com.lumina.schedule.data.local.entity.ScheduleRole
+import com.lumina.schedule.data.local.entity.SlotSection
+import com.lumina.schedule.data.local.entity.TimeSlotEntity
+import com.lumina.schedule.data.preferences.AppearanceSettings
+import com.lumina.schedule.data.seed.TemplateSeeder
+import com.lumina.schedule.domain.engine.ScheduleEngine
+import com.lumina.schedule.domain.export.ExportEngine
+import com.lumina.schedule.ui.components.FrostedCard
+import com.lumina.schedule.ui.theme.LocalLuminaColors
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.time.LocalDate
+
+@Composable
+fun MoreHubScreen(
+    scheduleData: ScheduleFullData?,
+    allSchedules: List<ScheduleEntity>,
+    appearance: AppearanceSettings,
+    bottomBarPadding: PaddingValues,
+    onCreateSchedule: (String, ScheduleRole, Boolean, Boolean, Boolean) -> Unit,
+    onApplyTemplate: (com.lumina.schedule.data.seed.ScheduleTemplateId) -> Unit,
+    onSwitchSchedule: (Long) -> Unit,
+    onUpdateSchedule: (ScheduleEntity) -> Unit,
+    onDeleteSchedule: (ScheduleEntity) -> Unit,
+    onSaveTimeSlots: (Long, List<TimeSlotEntity>) -> Unit,
+    onImportBackupJson: (String) -> Unit,
+    onNotify: (String) -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val luminaColors = LocalLuminaColors.current
+
+    var showCreateScheduleDialog by remember { mutableStateOf(false) }
+    var showTimeSlotEditor by remember { mutableStateOf(false) }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        onNotify(if (granted) "已开启课前提醒通知权限" else "未授予通知权限，可在系统设置中开启")
+    }
+
+    val exportJsonLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null && scheduleData != null) {
+            scope.launch {
+                val ok = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val content = ExportEngine.exportToJson(scheduleData)
+                        context.contentResolver.openOutputStream(uri)?.use { it.write(content.toByteArray()) }
+                    }.isSuccess
+                }
+                onNotify(if (ok) "课表 JSON 备份导出成功" else "JSON 导出失败")
+            }
+        }
+    }
+
+    val importJsonLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val raw = withContext(Dispatchers.IO) {
+                    runCatching {
+                        context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                    }.getOrNull()
+                }
+                if (!raw.isNullOrBlank()) {
+                    onImportBackupJson(raw)
+                } else {
+                    onNotify("无法读取备份文件")
+                }
+            }
+        }
+    }
+
+    val exportIcsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/calendar")
+    ) { uri ->
+        if (uri != null && scheduleData != null) {
+            scope.launch {
+                val ok = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val ics = ExportEngine.exportToIcs(scheduleData)
+                        context.contentResolver.openOutputStream(uri)?.use { it.write(ics.toByteArray()) }
+                    }.isSuccess
+                }
+                onNotify(if (ok) "ICS 日历文件导出成功，可直接导入系统日历" else "ICS 导出失败")
+            }
+        }
+    }
+
+    val currentWeek = remember(scheduleData) {
+        scheduleData?.let { ScheduleEngine.calculateCurrentWeek(it.schedule, LocalDate.now()) } ?: 1
+    }
+    val stats = remember(scheduleData, currentWeek) {
+        scheduleData?.let { ScheduleEngine.computeStatistics(it.schedule, it.courses, currentWeek) }
+    }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .statusBarsPadding(),
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            end = 16.dp,
+            top = 12.dp,
+            bottom = bottomBarPadding.calculateBottomPadding() + 24.dp
+        ),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        item {
+            Column {
+                Text("课表管理与统计", style = MaterialTheme.typography.headlineMedium)
+                Text(
+                    text = "多学段课表切换、作息时间、课前提醒与导出分享",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = luminaColors.subtleText
+                )
+            }
+        }
+
+        // 1. Role-aware Insights & Stats
+        if (scheduleData != null && stats != null) {
+            item {
+                FrostedCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text(
+                            text = "第 $currentWeek 周 · 数据概览（${scheduleData.schedule.roleType.displayName}）",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            StatPill("课程数", "${stats.totalCourses} 门", Modifier.weight(1f))
+                            StatPill("本周课时", "${stats.weeklyPeriodCount} 节", Modifier.weight(1f))
+                            when (scheduleData.schedule.roleType) {
+                                ScheduleRole.UNIVERSITY_STUDENT ->
+                                    StatPill("总学分", "${"%.1f".format(stats.totalCredits)}", Modifier.weight(1f))
+                                ScheduleRole.TEACHER ->
+                                    StatPill("授课班级", "${stats.teacherClassBreakdown.size} 个", Modifier.weight(1f))
+                                ScheduleRole.K12_STUDENT ->
+                                    StatPill("每日节数", "${scheduleData.timeSlots.size} 节", Modifier.weight(1f))
+                            }
+                        }
+
+                        if (scheduleData.schedule.roleType == ScheduleRole.TEACHER && stats.teacherClassBreakdown.isNotEmpty()) {
+                            Text("各班级本周授课量", style = MaterialTheme.typography.labelMedium, color = luminaColors.subtleText)
+                            val maxP = stats.teacherClassBreakdown.maxOf { it.second }.coerceAtLeast(1)
+                            stats.teacherClassBreakdown.take(5).forEach { (cls, count) ->
+                                StatBarRow(
+                                    label = cls,
+                                    countText = "$count 节",
+                                    fraction = count.toFloat() / maxP,
+                                    barColor = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        } else if (stats.courseHoursBreakdown.isNotEmpty()) {
+                            Text("本周课时分布", style = MaterialTheme.typography.labelMedium, color = luminaColors.subtleText)
+                            val maxP = stats.courseHoursBreakdown.maxOf { it.second }.coerceAtLeast(1)
+                            stats.courseHoursBreakdown.take(5).forEach { (course, count) ->
+                                StatBarRow(
+                                    label = course.name,
+                                    countText = "$count 节",
+                                    fraction = count.toFloat() / maxP,
+                                    barColor = Color(course.colorArgb)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Active Schedule Quick Settings (Weekend, Reminder, Time Slots)
+        if (scheduleData != null) {
+            val sched = scheduleData.schedule
+            item {
+                FrostedCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text("当前课表设置", style = MaterialTheme.typography.titleMedium)
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column {
+                                Text("显示周六、周日", style = MaterialTheme.typography.bodyMedium)
+                                Text("关闭后呈现更舒展的五日视图", style = MaterialTheme.typography.labelMedium, color = luminaColors.subtleText)
+                            }
+                            Switch(
+                                checked = sched.showWeekend,
+                                onCheckedChange = { onUpdateSchedule(sched.copy(showWeekend = it)) }
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column {
+                                Text("课前本地提醒通知", style = MaterialTheme.typography.bodyMedium)
+                                Text("当前提前 ${sched.reminderLeadMinutes} 分钟发送通知", style = MaterialTheme.typography.labelMedium, color = luminaColors.subtleText)
+                            }
+                            Switch(
+                                checked = sched.reminderEnabled,
+                                onCheckedChange = { enabled ->
+                                    if (enabled && ContextCompat.checkSelfPermission(
+                                            context,
+                                            Manifest.permission.POST_NOTIFICATIONS
+                                        ) != PackageManager.PERMISSION_GRANTED
+                                    ) {
+                                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    }
+                                    onUpdateSchedule(sched.copy(reminderEnabled = enabled))
+                                }
+                            )
+                        }
+
+                        if (sched.reminderEnabled) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Rounded.NotificationsActive, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                                listOf(5, 10, 15, 30).forEach { mins ->
+                                    FilterChip(
+                                        selected = sched.reminderLeadMinutes == mins,
+                                        onClick = { onUpdateSchedule(sched.copy(reminderLeadMinutes = mins)) },
+                                        label = { Text("${mins}分") }
+                                    )
+                                }
+                            }
+                        }
+
+                        OutlinedButton(
+                            onClick = { showTimeSlotEditor = true },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(14.dp)
+                        ) {
+                            Icon(Icons.Rounded.Schedule, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("编辑作息时间表（当前 ${scheduleData.timeSlots.size} 节）")
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2.5 Curated Multi-Stage Course Template Gallery
+        item {
+            FrostedCard(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Column {
+                        Text("全学段课程模板库", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            text = "涵盖小学 / 初中 / 高中 / 大学理工 / 文创设计 / 研究生 / 中小学及高校教师，点击一键套用",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = luminaColors.subtleText
+                        )
+                    }
+                    androidx.compose.foundation.lazy.LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        val templates = com.lumina.schedule.data.seed.ScheduleTemplateId.entries
+                        items(templates.size) { idx ->
+                            val tpl = templates[idx]
+                            val accent = Color(com.lumina.schedule.ui.theme.MorandiCoursePalette.colorAt(tpl.accentColorIndex))
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = accent.copy(alpha = 0.16f),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, accent.copy(alpha = 0.4f)),
+                                modifier = Modifier
+                                    .width(176.dp)
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .clickable { onApplyTemplate(tpl) }
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = accent.copy(alpha = 0.28f)
+                                    ) {
+                                        Text(
+                                            text = tpl.badge,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                    Text(
+                                        text = tpl.title,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1
+                                    )
+                                    Text(
+                                        text = tpl.description,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = luminaColors.subtleText,
+                                        maxLines = 2
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. Multi-Schedule Switcher & Creator
+        item {
+            FrostedCard(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("多课表管理", style = MaterialTheme.typography.titleMedium)
+                        Button(
+                            onClick = { showCreateScheduleDialog = true },
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("新建课表")
+                        }
+                    }
+
+                    allSchedules.forEach { item ->
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (item.isActive) {
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable { onSwitchSchedule(item.id) }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = item.name,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = "${item.roleType.displayName} · 共 ${item.totalWeeks} 周",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = luminaColors.subtleText
+                                    )
+                                }
+                                if (item.isActive) {
+                                    Icon(
+                                        Icons.Rounded.CheckCircle,
+                                        contentDescription = "当前使用",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                } else if (allSchedules.size > 1) {
+                                    IconButton(
+                                        onClick = { onDeleteSchedule(item) },
+                                        modifier = Modifier.size(30.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.DeleteOutline,
+                                            contentDescription = "删除课表",
+                                            tint = MaterialTheme.colorScheme.error,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 4. Export & Backup Center
+        if (scheduleData != null) {
+            item {
+                FrostedCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text("导出、分享与备份", style = MaterialTheme.typography.titleMedium)
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Button(
+                                onClick = {
+                                    scope.launch {
+                                        val res = withContext(Dispatchers.IO) {
+                                            val bmp = ExportEngine.renderTimetableBitmap(
+                                                data = scheduleData,
+                                                weekNumber = currentWeek,
+                                                appearance = appearance,
+                                                isDark = luminaColors.isDark
+                                            )
+                                            ExportEngine.saveBitmapToGallery(
+                                                context,
+                                                bmp,
+                                                "拾光课表_${scheduleData.schedule.name}_W$currentWeek"
+                                            ).also { bmp.recycle() }
+                                        }
+                                        onNotify(
+                                            if (res.isSuccess) "高清课表长图已保存到相册 Pictures/LuminaSchedule"
+                                            else "保存图片失败：${res.exceptionOrNull()?.localizedMessage}"
+                                        )
+                                    }
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("存高清长图")
+                            }
+
+                            OutlinedButton(
+                                onClick = {
+                                    scope.launch {
+                                        val file = withContext(Dispatchers.IO) {
+                                            val bmp = ExportEngine.renderTimetableBitmap(
+                                                data = scheduleData,
+                                                weekNumber = currentWeek,
+                                                appearance = appearance,
+                                                isDark = luminaColors.isDark
+                                            )
+                                            ExportEngine.saveBitmapToCacheForShare(
+                                                context,
+                                                bmp,
+                                                "lumina_share_w$currentWeek"
+                                            ).also { bmp.recycle() }
+                                        }
+                                        val uri = FileProvider.getUriForFile(
+                                            context,
+                                            "${context.packageName}.fileprovider",
+                                            file
+                                        )
+                                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                            type = "image/png"
+                                            putExtra(Intent.EXTRA_STREAM, uri)
+                                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                        }
+                                        context.startActivity(Intent.createChooser(shareIntent, "分享拾光课表"))
+                                    }
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("分享图片")
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    exportJsonLauncher.launch("${scheduleData.schedule.name}_backup.json")
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("导出 JSON")
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    importJsonLauncher.launch(arrayOf("application/json", "*/*"))
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Rounded.Upload, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("导入 JSON")
+                            }
+                        }
+
+                        OutlinedButton(
+                            onClick = {
+                                exportIcsLauncher.launch("${scheduleData.schedule.name}.ics")
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Rounded.CalendarMonth, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("导出 .ics 通用日历（可导入系统/谷歌日历）")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showCreateScheduleDialog) {
+        CreateScheduleDialog(
+            onDismiss = { showCreateScheduleDialog = false },
+            onCreate = { name, role, extra, weekend, demo ->
+                onCreateSchedule(name, role, extra, weekend, demo)
+                showCreateScheduleDialog = false
+            }
+        )
+    }
+
+    if (showTimeSlotEditor && scheduleData != null) {
+        TimeSlotEditorSheet(
+            schedule = scheduleData.schedule,
+            initialSlots = scheduleData.timeSlots,
+            onDismiss = { showTimeSlotEditor = false },
+            onSave = { updatedSlots ->
+                onSaveTimeSlots(scheduleData.schedule.id, updatedSlots)
+                showTimeSlotEditor = false
+            }
+        )
+    }
+}
+
+@Composable
+private fun StatPill(label: String, value: String, modifier: Modifier = Modifier) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+    ) {
+        Column(
+            modifier = Modifier.padding(vertical = 12.dp, horizontal = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(value, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+            Spacer(Modifier.height(2.dp))
+            Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun StatBarRow(
+    label: String,
+    countText: String,
+    fraction: Float,
+    barColor: Color
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(label, style = MaterialTheme.typography.bodyMedium)
+            Text(countText, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(8.dp)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(fraction.coerceIn(0.06f, 1f))
+                    .height(8.dp)
+                    .clip(CircleShape)
+                    .background(barColor)
+            )
+        }
+    }
+}
+
+@Composable
+private fun CreateScheduleDialog(
+    onDismiss: () -> Unit,
+    onCreate: (name: String, role: ScheduleRole, includeMorningEvening: Boolean, showWeekend: Boolean, loadDemo: Boolean) -> Unit
+) {
+    var name by remember { mutableStateOf("") }
+    var role by remember { mutableStateOf(ScheduleRole.UNIVERSITY_STUDENT) }
+    var includeExtra by remember { mutableStateOf(false) }
+    var showWeekend by remember { mutableStateOf(false) }
+    var loadDemo by remember { mutableStateOf(true) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("新建课表") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("课表名称") },
+                    placeholder = { Text("例如：2026 秋季学期 / 物理组授课表") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text("选择学段/身份模板", style = MaterialTheme.typography.labelMedium)
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ScheduleRole.entries.forEach { r ->
+                        FilterChip(
+                            selected = role == r,
+                            onClick = {
+                                role = r
+                                includeExtra = (r == ScheduleRole.K12_STUDENT)
+                            },
+                            label = { Text(r.displayName) }
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("包含早读 / 晚自习", style = MaterialTheme.typography.bodyMedium)
+                    Switch(checked = includeExtra, onCheckedChange = { includeExtra = it })
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("显示周六日", style = MaterialTheme.typography.bodyMedium)
+                    Switch(checked = showWeekend, onCheckedChange = { showWeekend = it })
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("预填充示范课程", style = MaterialTheme.typography.bodyMedium)
+                    Switch(checked = loadDemo, onCheckedChange = { loadDemo = it })
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = { onCreate(name.trim(), role, includeExtra, showWeekend, loadDemo) }) {
+                Text("创建")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("取消") }
+        }
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TimeSlotEditorSheet(
+    schedule: ScheduleEntity,
+    initialSlots: List<TimeSlotEntity>,
+    onDismiss: () -> Unit,
+    onSave: (List<TimeSlotEntity>) -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val slots = remember { mutableStateListOf<TimeSlotEntity>().apply { addAll(initialSlots) } }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text("作息时间表编辑", style = MaterialTheme.typography.titleLarge)
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = false,
+                    onClick = {
+                        slots.clear()
+                        slots.addAll(TemplateSeeder.defaultTimeSlotsForRole(ScheduleRole.K12_STUDENT, true, schedule.id))
+                    },
+                    label = { Text("套用中小学(含早晚)") }
+                )
+                FilterChip(
+                    selected = false,
+                    onClick = {
+                        slots.clear()
+                        slots.addAll(TemplateSeeder.defaultTimeSlotsForRole(ScheduleRole.UNIVERSITY_STUDENT, false, schedule.id))
+                    },
+                    label = { Text("套用大学 10 节") }
+                )
+            }
+
+            slots.forEachIndexed { idx, slot ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = slot.label,
+                        onValueChange = { slots[idx] = slot.copy(label = it) },
+                        label = { Text("节次") },
+                        singleLine = true,
+                        modifier = Modifier.width(74.dp)
+                    )
+                    OutlinedTextField(
+                        value = slot.startTime,
+                        onValueChange = { slots[idx] = slot.copy(startTime = it) },
+                        label = { Text("上课") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = slot.endTime,
+                        onValueChange = { slots[idx] = slot.copy(endTime = it) },
+                        label = { Text("下课") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(
+                        onClick = { if (slots.size > 1) slots.removeAt(idx) },
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "删除节次", modifier = Modifier.size(18.dp))
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 6.dp, bottom = 20.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        val nextIdx = slots.size + 1
+                        slots.add(
+                            TimeSlotEntity(
+                                scheduleId = schedule.id,
+                                slotIndex = nextIdx,
+                                label = nextIdx.toString(),
+                                section = SlotSection.EVENING,
+                                startTime = "20:50",
+                                endTime = "21:35"
+                            )
+                        )
+                    },
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("增加一节")
+                }
+                Button(
+                    onClick = { onSave(slots.toList()) },
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Text("保存作息")
+                }
+            }
+        }
+    }
+}

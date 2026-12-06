@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">拾光课表</string>
+    <string name="widget_today_label">拾光课表 · 今日日程</string>
+    <string name="widget_week_label">拾光课表 · 本周概览</string>
+    <string name="widget_today_description">展示今日课程安排与上课时间</string>
+    <string name="widget_week_description">在桌面快速预览本周课程表</string>
+</resources>

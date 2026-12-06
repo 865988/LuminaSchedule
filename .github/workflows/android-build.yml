@@ -1,0 +1,99 @@
+name: Android CI & Signed Release Build
+
+on:
+  push:
+    branches: ["main", "master"]
+    tags: ["v*"]
+  pull_request:
+    branches: ["main", "master"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Test & Build Signed APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: "21"
+          distribution: "temurin"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Make gradlew executable
+        run: chmod +x ./gradlew
+
+      - name: Prepare Release Keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "Using repository release signing secrets."
+            echo "$KEYSTORE_BASE64" | base64 --decode > release.jks
+            {
+              echo "LUMINA_KEYSTORE_PATH=release.jks"
+              echo "LUMINA_KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD"
+              echo "LUMINA_KEY_ALIAS=$KEY_ALIAS"
+              echo "LUMINA_KEY_PASSWORD=$KEY_PASSWORD"
+            } >> "$GITHUB_ENV"
+          else
+            echo "::warning::KEYSTORE_BASE64 secret not set; generating ephemeral signing keystore for CI artifact."
+            keytool -genkeypair -v \
+              -keystore release.jks \
+              -storetype PKCS12 \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -alias lumina \
+              -storepass lumina_ci_pass \
+              -keypass lumina_ci_pass \
+              -dname "CN=LuminaSchedule, OU=Mobile, O=Lumina, L=Beijing, S=Beijing, C=CN"
+            {
+              echo "LUMINA_KEYSTORE_PATH=release.jks"
+              echo "LUMINA_KEYSTORE_PASSWORD=lumina_ci_pass"
+              echo "LUMINA_KEY_ALIAS=lumina"
+              echo "LUMINA_KEY_PASSWORD=lumina_ci_pass"
+            } >> "$GITHUB_ENV"
+          fi
+
+      - name: Run Unit Tests
+        run: ./gradlew testDebugUnitTest
+
+      - name: Build Signed Release APK
+        run: ./gradlew assembleRelease
+
+      - name: Locate & Verify Signed APK
+        id: apk
+        run: |
+          APK_PATH=$(find app/build/outputs/apk/release -name "LuminaSchedule-*.apk" | head -n 1)
+          echo "path=$APK_PATH" >> "$GITHUB_OUTPUT"
+          echo "name=$(basename "$APK_PATH")" >> "$GITHUB_OUTPUT"
+          ls -lh "$APK_PATH"
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name "apksigner" | sort -V | tail -n 1)
+          "$APKSIGNER" verify --print-certs "$APK_PATH"
+
+      - name: Upload Signed APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.apk.outputs.name }}
+          path: ${{ steps.apk.outputs.path }}
+          retention-days: 30
+
+      - name: Publish GitHub Release on Tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ${{ steps.apk.outputs.path }}
+          generate_release_notes: true

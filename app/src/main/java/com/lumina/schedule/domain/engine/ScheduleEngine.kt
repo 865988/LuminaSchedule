@@ -1,0 +1,382 @@
+package com.lumina.schedule.domain.engine
+
+import com.lumina.schedule.data.local.entity.CourseEntity
+import com.lumina.schedule.data.local.entity.CourseSessionEntity
+import com.lumina.schedule.data.local.entity.CourseWithSessions
+import com.lumina.schedule.data.local.entity.ScheduleEntity
+import com.lumina.schedule.data.local.entity.ScheduleRole
+import com.lumina.schedule.data.local.entity.TimeSlotEntity
+import com.lumina.schedule.data.local.entity.WeekMode
+import java.time.DayOfWeek
+import java.time.Duration
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.temporal.ChronoUnit
+import java.time.temporal.TemporalAdjusters
+
+data class PositionedSession(
+    val course: CourseEntity,
+    val session: CourseSessionEntity,
+    val isCurrentWeek: Boolean,
+    val columnIndex: Int,
+    val columnCount: Int,
+    val hasConflict: Boolean
+)
+
+data class TodaySessionItem(
+    val course: CourseEntity,
+    val session: CourseSessionEntity,
+    val startTime: LocalTime,
+    val endTime: LocalTime,
+    val startSlotLabel: String,
+    val endSlotLabel: String,
+    val status: SessionLiveStatus,
+    val progress: Float // 0f..1f when ONGOING
+)
+
+enum class SessionLiveStatus {
+    UPCOMING, ONGOING, FINISHED
+}
+
+data class TodaySummary(
+    val currentWeek: Int,
+    val date: LocalDate,
+    val items: List<TodaySessionItem>,
+    val ongoingItem: TodaySessionItem?,
+    val nextItem: TodaySessionItem?,
+    val minutesUntilNext: Long?
+)
+
+data class ScheduleStatistics(
+    val totalCourses: Int,
+    val weeklyPeriodCount: Int,
+    val totalCredits: Float,
+    val courseHoursBreakdown: List<Pair<CourseEntity, Int>>, // course -> periods per week
+    val teacherClassBreakdown: List<Pair<String, Int>>       // targetClass -> periods per week
+)
+
+object ScheduleEngine {
+
+    fun parseLocalDate(iso: String, fallback: LocalDate = LocalDate.now()): LocalDate {
+        return runCatching { LocalDate.parse(iso) }.getOrDefault(fallback)
+    }
+
+    fun parseLocalTime(hhmm: String, fallback: LocalTime = LocalTime.of(8, 0)): LocalTime {
+        return runCatching { LocalTime.parse(hhmm) }.getOrDefault(fallback)
+    }
+
+    /**
+     * Calculates the 1-based current week number relative to [schedule.semesterStartDate].
+     * Clamped to [1, schedule.totalWeeks].
+     */
+    fun calculateCurrentWeek(
+        schedule: ScheduleEntity,
+        today: LocalDate = LocalDate.now()
+    ): Int {
+        val startMonday = parseLocalDate(schedule.semesterStartDate, today)
+            .with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+        val todayMonday = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+        val diffWeeks = ChronoUnit.WEEKS.between(startMonday, todayMonday).toInt() + 1
+        return diffWeeks.coerceIn(1, schedule.totalWeeks.coerceAtLeast(1))
+    }
+
+    /**
+     * Returns the Monday..Sunday dates for a given 1-based [weekNumber].
+     */
+    fun datesForWeek(schedule: ScheduleEntity, weekNumber: Int): List<LocalDate> {
+        val startMonday = parseLocalDate(schedule.semesterStartDate)
+            .with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+        val targetMonday = startMonday.plusWeeks((weekNumber - 1).toLong())
+        return (0L..6L).map { targetMonday.plusDays(it) }
+    }
+
+    /**
+     * Checks whether [session] is active in the specified 1-based [weekNumber].
+     */
+    fun isSessionActiveInWeek(session: CourseSessionEntity, weekNumber: Int): Boolean {
+        return when (session.weekMode) {
+            WeekMode.ALL -> weekNumber in session.startWeek..session.endWeek
+            WeekMode.ODD -> weekNumber in session.startWeek..session.endWeek && weekNumber % 2 == 1
+            WeekMode.EVEN -> weekNumber in session.startWeek..session.endWeek && weekNumber % 2 == 0
+            WeekMode.CUSTOM -> weekNumber in session.customWeekSet()
+        }
+    }
+
+    /**
+     * Checks if two sessions overlap in day, slot range, AND at least one common week.
+     */
+    fun sessionsConflict(
+        a: CourseSessionEntity,
+        b: CourseSessionEntity,
+        totalWeeks: Int
+    ): Boolean {
+        if (a.dayOfWeek != b.dayOfWeek) return false
+        val slotsOverlap = a.startSlot <= b.endSlot && b.startSlot <= a.endSlot
+        if (!slotsOverlap) return false
+        return (1..totalWeeks.coerceAtLeast(1)).any { w ->
+            isSessionActiveInWeek(a, w) && isSessionActiveInWeek(b, w)
+        }
+    }
+
+    /**
+     * Finds all existing courses/sessions that conflict with the candidate [session].
+     */
+    fun findConflicts(
+        candidate: CourseSessionEntity,
+        existingCourses: List<CourseWithSessions>,
+        excludeCourseId: Long?,
+        totalWeeks: Int
+    ): List<Pair<CourseEntity, CourseSessionEntity>> {
+        val result = mutableListOf<Pair<CourseEntity, CourseSessionEntity>>()
+        for (cws in existingCourses) {
+            if (excludeCourseId != null && cws.course.id == excludeCourseId) continue
+            for (other in cws.sessions) {
+                if (sessionsConflict(candidate, other, totalWeeks)) {
+                    result += cws.course to other
+                }
+            }
+        }
+        return result
+    }
+
+    /**
+     * Resolves day-level layout positions for all sessions in a given [dayOfWeek] and [weekNumber].
+     * Overlapping sessions are grouped into connected components and assigned side-by-side columns.
+     */
+    fun resolveDayLayout(
+        courses: List<CourseWithSessions>,
+        dayOfWeek: Int,
+        weekNumber: Int,
+        showNonCurrentWeek: Boolean
+    ): List<PositionedSession> {
+        data class RawItem(
+            val course: CourseEntity,
+            val session: CourseSessionEntity,
+            val isCurrentWeek: Boolean
+        )
+
+        val dayItems = courses.flatMap { cws ->
+            cws.sessions
+                .filter { it.dayOfWeek == dayOfWeek }
+                .mapNotNull { session ->
+                    val active = isSessionActiveInWeek(session, weekNumber)
+                    if (!active && !showNonCurrentWeek) null
+                    else RawItem(cws.course, session, active)
+                }
+        }.sortedWith(
+            compareByDescending<RawItem> { it.isCurrentWeek }
+                .thenBy { it.session.startSlot }
+                .thenByDescending { it.session.endSlot - it.session.startSlot }
+        )
+
+        if (dayItems.isEmpty()) return emptyList()
+
+        // If an active session overlaps a non-current-week session, prefer showing active ones prominently;
+        // if multiple active sessions overlap, place them side by side with conflict badges.
+        val filtered = dayItems.filter { item ->
+            if (item.isCurrentWeek) true
+            else dayItems.none { other ->
+                other.isCurrentWeek &&
+                    other.session.startSlot <= item.session.endSlot &&
+                    item.session.startSlot <= other.session.endSlot
+            }
+        }
+
+        // Connected components by slot overlap
+        val visited = BooleanArray(filtered.size)
+        val positioned = mutableListOf<PositionedSession>()
+
+        for (i in filtered.indices) {
+            if (visited[i]) continue
+            val component = mutableListOf<RawItem>()
+            val queue = ArrayDeque<Int>()
+            queue.add(i)
+            visited[i] = true
+
+            while (queue.isNotEmpty()) {
+                val idx = queue.removeFirst()
+                val cur = filtered[idx]
+                component += cur
+                for (j in filtered.indices) {
+                    if (!visited[j]) {
+                        val other = filtered[j]
+                        if (cur.session.startSlot <= other.session.endSlot &&
+                            other.session.startSlot <= cur.session.endSlot
+                        ) {
+                            visited[j] = true
+                            queue.add(j)
+                        }
+                    }
+                }
+            }
+
+            // Greedy interval graph coloring to assign columns
+            val sortedComp = component.sortedBy { it.session.startSlot }
+            val columnEndSlots = mutableListOf<Int>()
+            val assigned = mutableListOf<Pair<RawItem, Int>>()
+
+            for (item in sortedComp) {
+                var col = columnEndSlots.indexOfFirst { endSlot -> endSlot < item.session.startSlot }
+                if (col == -1) {
+                    col = columnEndSlots.size
+                    columnEndSlots += item.session.endSlot
+                } else {
+                    columnEndSlots[col] = item.session.endSlot
+                }
+                assigned += item to col
+            }
+
+            val totalCols = columnEndSlots.size.coerceAtLeast(1)
+            val activeConflict = totalCols > 1 && component.count { it.isCurrentWeek } > 1
+
+            for ((item, col) in assigned) {
+                positioned += PositionedSession(
+                    course = item.course,
+                    session = item.session,
+                    isCurrentWeek = item.isCurrentWeek,
+                    columnIndex = col,
+                    columnCount = totalCols,
+                    hasConflict = activeConflict && item.isCurrentWeek
+                )
+            }
+        }
+
+        return positioned.sortedWith(compareBy({ it.session.startSlot }, { it.columnIndex }))
+    }
+
+    /**
+     * Builds the agenda & live countdown summary for a specific [date] and [nowTime].
+     */
+    fun buildTodaySummary(
+        schedule: ScheduleEntity,
+        timeSlots: List<TimeSlotEntity>,
+        courses: List<CourseWithSessions>,
+        date: LocalDate = LocalDate.now(),
+        nowTime: LocalTime = LocalTime.now()
+    ): TodaySummary {
+        val currentWeek = calculateCurrentWeek(schedule, date)
+        val dayOfWeek = date.dayOfWeek.value // 1..7
+        val slotByIndex = timeSlots.associateBy { it.slotIndex }
+
+        val items = courses.flatMap { cws ->
+            cws.sessions
+                .filter { it.dayOfWeek == dayOfWeek && isSessionActiveInWeek(it, currentWeek) }
+                .map { session ->
+                    val startSlot = slotByIndex[session.startSlot]
+                    val endSlot = slotByIndex[session.endSlot] ?: startSlot
+                    val startTime = parseLocalTime(startSlot?.startTime ?: "08:00")
+                    val endTime = parseLocalTime(endSlot?.endTime ?: "08:45")
+
+                    val (status, progress) = when {
+                        nowTime.isBefore(startTime) -> SessionLiveStatus.UPCOMING to 0f
+                        nowTime.isAfter(endTime) -> SessionLiveStatus.FINISHED to 1f
+                        else -> {
+                            val totalMin = Duration.between(startTime, endTime).toMinutes().coerceAtLeast(1)
+                            val elapsedMin = Duration.between(startTime, nowTime).toMinutes().coerceIn(0, totalMin)
+                            SessionLiveStatus.ONGOING to (elapsedMin.toFloat() / totalMin.toFloat())
+                        }
+                    }
+
+                    TodaySessionItem(
+                        course = cws.course,
+                        session = session,
+                        startTime = startTime,
+                        endTime = endTime,
+                        startSlotLabel = startSlot?.label ?: session.startSlot.toString(),
+                        endSlotLabel = endSlot?.label ?: session.endSlot.toString(),
+                        status = status,
+                        progress = progress
+                    )
+                }
+        }.sortedWith(compareBy({ it.startTime }, { it.session.startSlot }))
+
+        val ongoing = items.firstOrNull { it.status == SessionLiveStatus.ONGOING }
+        val next = items.firstOrNull { it.status == SessionLiveStatus.UPCOMING }
+        val minutesUntilNext = next?.let {
+            Duration.between(nowTime, it.startTime).toMinutes().coerceAtLeast(0)
+        }
+
+        return TodaySummary(
+            currentWeek = currentWeek,
+            date = date,
+            items = items,
+            ongoingItem = ongoing,
+            nextItem = next,
+            minutesUntilNext = minutesUntilNext
+        )
+    }
+
+    /**
+     * Computes role-aware weekly statistics for the active schedule in [weekNumber].
+     */
+    fun computeStatistics(
+        schedule: ScheduleEntity,
+        courses: List<CourseWithSessions>,
+        weekNumber: Int
+    ): ScheduleStatistics {
+        val breakdown = courses.map { cws ->
+            val periods = cws.sessions
+                .filter { isSessionActiveInWeek(it, weekNumber) }
+                .sumOf { (it.endSlot - it.startSlot + 1).coerceAtLeast(1) }
+            cws.course to periods
+        }.filter { it.second > 0 }.sortedByDescending { it.second }
+
+        val classBreakdown = if (schedule.roleType == ScheduleRole.TEACHER) {
+            breakdown.groupBy { (course, _) ->
+                course.targetClass.ifBlank { "未标注班级" }
+            }.map { (cls, list) ->
+                cls to list.sumOf { it.second }
+            }.sortedByDescending { it.second }
+        } else {
+            emptyList()
+        }
+
+        return ScheduleStatistics(
+            totalCourses = courses.size,
+            weeklyPeriodCount = breakdown.sumOf { it.second },
+            totalCredits = courses.sumOf { it.course.credits.toDouble() }.toFloat(),
+            courseHoursBreakdown = breakdown,
+            teacherClassBreakdown = classBreakdown
+        )
+    }
+
+    /**
+     * Formats role-aware subtitle text for a course card.
+     */
+    fun cardSubtitle(
+        role: ScheduleRole,
+        course: CourseEntity,
+        session: CourseSessionEntity
+    ): String {
+        val loc = session.locationOverride.ifBlank { course.location }
+        return when (role) {
+            ScheduleRole.TEACHER -> listOfNotNull(
+                course.targetClass.takeIf { it.isNotBlank() },
+                loc.takeIf { it.isNotBlank() }?.let { "@$it" }
+            ).joinToString("\n")
+
+            ScheduleRole.K12_STUDENT -> listOfNotNull(
+                course.teacher.takeIf { it.isNotBlank() },
+                loc.takeIf { it.isNotBlank() && it != "本班教室" }?.let { "@$it" }
+            ).joinToString("\n")
+
+            ScheduleRole.UNIVERSITY_STUDENT -> listOfNotNull(
+                loc.takeIf { it.isNotBlank() }?.let { "@$it" },
+                course.teacher.takeIf { it.isNotBlank() }
+            ).joinToString("\n")
+        }
+    }
+
+    fun formatWeekRule(session: CourseSessionEntity): String {
+        return when (session.weekMode) {
+            WeekMode.ALL -> "第 ${session.startWeek}-${session.endWeek} 周"
+            WeekMode.ODD -> "第 ${session.startWeek}-${session.endWeek} 周（单周）"
+            WeekMode.EVEN -> "第 ${session.startWeek}-${session.endWeek} 周（双周）"
+            WeekMode.CUSTOM -> {
+                val sorted = session.customWeekSet().sorted()
+                if (sorted.isEmpty()) "未指定周次"
+                else "第 ${sorted.joinToString(",")} 周"
+            }
+        }
+    }
+}
