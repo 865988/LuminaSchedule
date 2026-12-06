@@ -76,23 +76,25 @@ object ExportEngine {
 
 【填写规则】
 1. schedule.roleType 只能取："K12_STUDENT"（中小学）、"UNIVERSITY_STUDENT"（大学/研究生）、"TEACHER"（教师）。
-2. schedule.semesterStartDate 格式为 "yyyy-MM-dd"，根据图中周次与日期反推第 1 周周一；无日期则填本学期开学周一。
-3. timeSlots 按图片左侧节次顺序填写：slotIndex 从 1 递增；section 取 "MORNING_EXTRA" / "MORNING" / "AFTERNOON" / "EVENING"；startTime 与 endTime 为 "HH:mm"。
-4. courses 中同名课程合并为一项，多时段放入 sessions：
+2. schedule.semesterStartDate 格式为 "yyyy-MM-dd"，默认填本学期第一周起始日期（如 "2026-09-01"）；totalWeeks 默认 20。
+3. timeSlots 按图片左侧节次顺序填写（如教务表按四大节排课，可展开为 1-8 小节或按大节编号）：slotIndex 从 1 递增；section 取 "MORNING_EXTRA" / "MORNING" / "AFTERNOON" / "EVENING"；startTime 与 endTime 为 "HH:mm"。
+4. courses 中同名课程合并为一项，多个上课时段放入 sessions：
    - colorArgb 可填莫兰迪十六进制色值（如 "#89A3BC"、"#D69FA6"、"#8FB3A0"、"#DAB792"、"#A69BC4"、"#D2C088"）；
    - dayOfWeek：1=周一 .. 7=周日；startSlot/endSlot 对应 slotIndex；
    - locationOverride 填该时段教室；
-   - weekMode 取 "ALL"（每周）/"ODD"（单周）/"EVEN"（双周）/"CUSTOM"（自定义，customWeeksCsv 填如 "1,3,5"）。
-5. 教师课表请将授课班级填入 targetClass。
+   - 如果是不固定周次（如 4-9,11,13-18 或 4,9,13,17 或 10），直接设 weekMode="CUSTOM" 并在 weeks（或 customWeeksCsv）填 "4-9,11,13-18" 即可，无需展开！
+   - 连续周次可设 weekMode="ALL"/"ODD"/"EVEN" 并填 startWeek 与 endWeek。
+5. 同一格子若存在不同周次的另一门课（如第 10 周劳动教育），请分别作为独立课程条目输出，不要遗漏。
+6. 教师课表请将授课班级填入 targetClass。
 
 【JSON 模板】
 {
   "schemaVersion": 1,
   "schedule": {
-    "name": "学校或学期名称",
+    "name": "学校或班级课表名称",
     "roleType": "UNIVERSITY_STUDENT",
-    "semesterStartDate": "2026-08-31",
-    "totalWeeks": 18,
+    "semesterStartDate": "2026-09-01",
+    "totalWeeks": 20,
     "showWeekend": false
   },
   "timeSlots": [
@@ -115,10 +117,8 @@ object ExportEngine {
           "startSlot": 1,
           "endSlot": 2,
           "locationOverride": "具体教室",
-          "weekMode": "ALL",
-          "startWeek": 1,
-          "endWeek": 18,
-          "customWeeksCsv": ""
+          "weekMode": "CUSTOM",
+          "weeks": "4-9,11,13-18"
         }
       ]
     }
@@ -140,13 +140,13 @@ object ExportEngine {
                 )
             }.getOrDefault(com.lumina.schedule.data.local.entity.ScheduleRole.UNIVERSITY_STUDENT)
 
+            val defaultSept1 = LocalDate.of(LocalDate.now().year, 9, 1).toString()
             val schedule = ScheduleEntity(
                 id = 0L,
                 name = scheduleName,
                 roleType = roleType,
-                semesterStartDate = scheduleObj.str("semesterStartDate")
-                    .ifBlank { LocalDate.now().toString() },
-                totalWeeks = scheduleObj.int("totalWeeks", 18).coerceIn(1, 30),
+                semesterStartDate = scheduleObj.str("semesterStartDate").ifBlank { defaultSept1 },
+                totalWeeks = scheduleObj.int("totalWeeks", 20).coerceIn(1, 30),
                 showWeekend = scheduleObj.bool("showWeekend", false),
                 showMorningEvening = scheduleObj.bool("showMorningEvening", false),
                 reminderEnabled = scheduleObj.bool("reminderEnabled", true),
@@ -181,7 +181,6 @@ object ExportEngine {
                 ?: kotlinx.serialization.json.JsonArray(emptyList())
             val courses = coursesArray.mapIndexedNotNull { idx, el ->
                 val itemObj = el as? kotlinx.serialization.json.JsonObject ?: return@mapIndexedNotNull null
-                // Support both standard {"course": {...}, "sessions": [...]} and flat AI shorthand {"name": ..., "sessions": [...]}
                 val courseObj = (itemObj["course"] as? kotlinx.serialization.json.JsonObject) ?: itemObj
                 val courseName = courseObj.str("name").ifBlank { return@mapIndexedNotNull null }
                 val colorArgb = parseFlexibleColorArgb(
@@ -206,13 +205,31 @@ object ExportEngine {
                     val sObj = sEl as? kotlinx.serialization.json.JsonObject ?: return@mapNotNull null
                     val startSlot = sObj.int("startSlot", 1).coerceAtLeast(1)
                     val endSlot = sObj.int("endSlot", startSlot).coerceAtLeast(startSlot)
-                    val weekMode = runCatching {
+                    val rawWeekExpr = sObj.str("weeks").ifBlank { sObj.str("customWeeksCsv") }
+                    val parsedExprWeeks = if (rawWeekExpr.isNotBlank()) {
+                        ScheduleEngine.parseWeekExpression(rawWeekExpr, schedule.totalWeeks.coerceAtLeast(30))
+                    } else {
+                        emptySet()
+                    }
+                    val parsedMode = runCatching {
                         com.lumina.schedule.data.local.entity.WeekMode.valueOf(
                             sObj.str("weekMode").uppercase()
                         )
-                    }.getOrDefault(com.lumina.schedule.data.local.entity.WeekMode.ALL)
-                    val startW = sObj.int("startWeek", 1).coerceAtLeast(1)
-                    val endW = sObj.int("endWeek", schedule.totalWeeks).coerceAtLeast(startW)
+                    }.getOrNull()
+
+                    val finalMode = when {
+                        parsedExprWeeks.isNotEmpty() -> com.lumina.schedule.data.local.entity.WeekMode.CUSTOM
+                        parsedMode != null -> parsedMode
+                        else -> com.lumina.schedule.data.local.entity.WeekMode.ALL
+                    }
+                    val startW = sObj.int("startWeek", parsedExprWeeks.minOrNull() ?: 1).coerceAtLeast(1)
+                    val endW = sObj.int("endWeek", parsedExprWeeks.maxOrNull() ?: schedule.totalWeeks).coerceAtLeast(startW)
+                    val finalCustomCsv = if (finalMode == com.lumina.schedule.data.local.entity.WeekMode.CUSTOM) {
+                        parsedExprWeeks.sorted().joinToString(",")
+                    } else {
+                        ""
+                    }
+
                     CourseSessionEntity(
                         id = 0L,
                         courseId = 0L,
@@ -220,10 +237,10 @@ object ExportEngine {
                         startSlot = startSlot,
                         endSlot = endSlot,
                         locationOverride = sObj.str("locationOverride"),
-                        weekMode = weekMode,
+                        weekMode = finalMode,
                         startWeek = startW,
                         endWeek = endW,
-                        customWeeksCsv = sObj.str("customWeeksCsv")
+                        customWeeksCsv = finalCustomCsv
                     )
                 }
 

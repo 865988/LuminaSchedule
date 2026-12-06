@@ -105,4 +105,15 @@ class ScheduleEngineTest {
         assertEquals("算法设计", summary.nextItem?.course?.name)
         assertEquals(70L, summary.minutesUntilNext)
     }
+
+    @Test
+    fun parseAndFormatComplexNonFixedWeekExpressions() {
+        val parsed = ScheduleEngine.parseWeekExpression("4-9,11,13-18(全部)", maxWeek = 20)
+        assertEquals(setOf(4, 5, 6, 7, 8, 9, 11, 13, 14, 15, 16, 17, 18), parsed)
+        assertEquals("4-9,11,13-18", ScheduleEngine.formatWeekSetCompact(parsed))
+
+        val sparse = ScheduleEngine.parseWeekExpression("4,9,13,17(全部)", maxWeek = 20)
+        assertEquals(setOf(4, 9, 13, 17), sparse)
+        assertEquals("4,9,13,17", ScheduleEngine.formatWeekSetCompact(sparse))
+    }
 }

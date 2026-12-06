@@ -373,10 +373,81 @@ object ScheduleEngine {
             WeekMode.ODD -> "第 ${session.startWeek}-${session.endWeek} 周（单周）"
             WeekMode.EVEN -> "第 ${session.startWeek}-${session.endWeek} 周（双周）"
             WeekMode.CUSTOM -> {
-                val sorted = session.customWeekSet().sorted()
-                if (sorted.isEmpty()) "未指定周次"
-                else "第 ${sorted.joinToString(",")} 周"
+                val compact = formatWeekSetCompact(session.customWeekSet())
+                if (compact.isEmpty()) "未指定周次" else "第 $compact 周"
             }
         }
+    }
+
+    /**
+     * Parses flexible week expressions like "4-9,11,13-18", "4,9,13,17", "10(全部)", "1-16(单)".
+     */
+    fun parseWeekExpression(expression: String, maxWeek: Int = 30): Set<Int> {
+        val cleaned = expression
+            .replace("，", ",")
+            .replace("、", ",")
+            .replace("；", ",")
+            .replace(";", ",")
+            .replace("—", "-")
+            .replace("–", "-")
+            .replace("~", "-")
+            .replace("至", "-")
+            .replace("（", "(")
+            .replace("）", ")")
+            .replace("周", "")
+            .trim()
+        if (cleaned.isBlank()) return emptySet()
+
+        val result = mutableSetOf<Int>()
+        for (rawToken in cleaned.split(",")) {
+            val token = rawToken.trim()
+            if (token.isEmpty()) continue
+            val isOddOnly = token.contains("单")
+            val isEvenOnly = token.contains("双")
+            val core = token.substringBefore("(").trim()
+            if (core.contains("-")) {
+                val parts = core.split("-")
+                val start = parts.getOrNull(0)?.trim()?.toIntOrNull()
+                val end = parts.getOrNull(1)?.trim()?.toIntOrNull()
+                if (start != null && end != null) {
+                    val lo = minOf(start, end).coerceIn(1, maxWeek)
+                    val hi = maxOf(start, end).coerceIn(1, maxWeek)
+                    for (w in lo..hi) {
+                        if (isOddOnly && w % 2 == 0) continue
+                        if (isEvenOnly && w % 2 == 1) continue
+                        result += w
+                    }
+                }
+            } else {
+                val single = core.toIntOrNull()
+                if (single != null && single in 1..maxWeek) {
+                    result += single
+                }
+            }
+        }
+        return result
+    }
+
+    /**
+     * Compresses a set of week numbers into a compact range string, e.g. {4,5,6,7,8,9,11,13,14} -> "4-9,11,13-14".
+     */
+    fun formatWeekSetCompact(weeks: Set<Int>): String {
+        val sorted = weeks.sorted()
+        if (sorted.isEmpty()) return ""
+        val parts = mutableListOf<String>()
+        var rangeStart = sorted.first()
+        var prev = rangeStart
+        for (i in 1 until sorted.size) {
+            val cur = sorted[i]
+            if (cur == prev + 1) {
+                prev = cur
+            } else {
+                parts += if (rangeStart == prev) "$rangeStart" else "$rangeStart-$prev"
+                rangeStart = cur
+                prev = cur
+            }
+        }
+        parts += if (rangeStart == prev) "$rangeStart" else "$rangeStart-$prev"
+        return parts.joinToString(",")
     }
 }

@@ -563,6 +563,9 @@ private fun SessionEditorCard(
                         val next = session.customWeeks.toMutableSet()
                         if (w in next) next.remove(w) else next.add(w)
                         onUpdate(session.copy(customWeeks = next))
+                    },
+                    onSetCustomWeeks = { weeks ->
+                        onUpdate(session.copy(customWeeks = weeks))
                     }
                 )
             }

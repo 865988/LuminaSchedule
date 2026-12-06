@@ -109,46 +109,13 @@ fun MoreHubScreen(
     var showCreateScheduleDialog by remember { mutableStateOf(false) }
     var showTimeSlotEditor by remember { mutableStateOf(false) }
     var showPasteJsonDialog by remember { mutableStateOf(false) }
+    var showExportJsonDialog by remember { mutableStateOf(false) }
+    var showStartDatePicker by remember { mutableStateOf(false) }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         onNotify(if (granted) "已开启课前提醒通知权限" else "未授予通知权限，可在系统设置中开启")
-    }
-
-    val exportJsonLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("application/json")
-    ) { uri ->
-        if (uri != null && scheduleData != null) {
-            scope.launch {
-                val ok = withContext(Dispatchers.IO) {
-                    runCatching {
-                        val content = ExportEngine.exportToJson(scheduleData)
-                        context.contentResolver.openOutputStream(uri)?.use { it.write(content.toByteArray()) }
-                    }.isSuccess
-                }
-                onNotify(if (ok) "课表 JSON 备份导出成功" else "JSON 导出失败")
-            }
-        }
-    }
-
-    val importJsonLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) {
-            scope.launch {
-                val raw = withContext(Dispatchers.IO) {
-                    runCatching {
-                        context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-                    }.getOrNull()
-                }
-                if (!raw.isNullOrBlank()) {
-                    onImportBackupJson(raw)
-                } else {
-                    onNotify("无法读取备份文件")
-                }
-            }
-        }
     }
 
     val exportIcsLauncher = rememberLauncherForActivityResult(
@@ -263,6 +230,90 @@ fun MoreHubScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Text("当前课表设置", style = MaterialTheme.typography.titleMedium)
+
+                        // Total weeks stepper (1..30, default 20)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column {
+                                Text("学期总周数", style = MaterialTheme.typography.bodyMedium)
+                                Text("可按本校校历自由设定（默认 20 周）", style = MaterialTheme.typography.labelMedium, color = luminaColors.subtleText)
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(30.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                                        .clickable(enabled = sched.totalWeeks > 1) {
+                                            onUpdateSchedule(sched.copy(totalWeeks = (sched.totalWeeks - 1).coerceAtLeast(1)))
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text("-", fontWeight = FontWeight.Bold)
+                                }
+                                Text(
+                                    text = "${sched.totalWeeks} 周",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(30.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                                        .clickable(enabled = sched.totalWeeks < 30) {
+                                            onUpdateSchedule(sched.copy(totalWeeks = (sched.totalWeeks + 1).coerceAtMost(30)))
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text("+", fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+
+                        // First week start date (default Sept 1, auto-aligned to Monday of that week)
+                        val alignedMonday = remember(sched.semesterStartDate) {
+                            ScheduleEngine.parseLocalDate(sched.semesterStartDate)
+                                .with(java.time.temporal.TemporalAdjusters.previousOrSame(java.time.DayOfWeek.MONDAY))
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable { showStartDatePicker = true }
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("第一周起始日期", style = MaterialTheme.typography.bodyMedium)
+                                    Text(
+                                        text = "已选 ${sched.semesterStartDate}（第1周从 ${alignedMonday.monthValue}月${alignedMonday.dayOfMonth}日 周一起算）",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = luminaColors.subtleText
+                                    )
+                                }
+                                Text(
+                                    text = "修改",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -566,37 +617,23 @@ fun MoreHubScreen(
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             OutlinedButton(
-                                onClick = {
-                                    exportJsonLauncher.launch("${scheduleData.schedule.name}_backup.json")
-                                },
+                                onClick = { showExportJsonDialog = true },
                                 shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Icon(Icons.Rounded.Upload, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text("导出 JSON")
+                                Text("导出 JSON 字符串")
                             }
                             OutlinedButton(
-                                onClick = {
-                                    importJsonLauncher.launch(arrayOf("application/json", "*/*"))
-                                },
+                                onClick = { showPasteJsonDialog = true },
                                 shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier.weight(1f)
                             ) {
-                                Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Icon(Icons.Rounded.ContentPasteGo, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text("导入 JSON")
+                                Text("粘贴/AI 导入")
                             }
-                        }
-
-                        OutlinedButton(
-                            onClick = { showPasteJsonDialog = true },
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Icon(Icons.Rounded.ContentPasteGo, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("AI 识图 / 粘贴 JSON 导入")
                         }
 
                         OutlinedButton(
@@ -626,6 +663,14 @@ fun MoreHubScreen(
         )
     }
 
+    if (showExportJsonDialog && scheduleData != null) {
+        ExportJsonStringDialog(
+            scheduleData = scheduleData,
+            onDismiss = { showExportJsonDialog = false },
+            onNotify = onNotify
+        )
+    }
+
     if (showPasteJsonDialog) {
         PasteJsonImportDialog(
             onDismiss = { showPasteJsonDialog = false },
@@ -634,6 +679,17 @@ fun MoreHubScreen(
                 showPasteJsonDialog = false
             },
             onNotify = onNotify
+        )
+    }
+
+    if (showStartDatePicker && scheduleData != null) {
+        SemesterStartDatePickerDialog(
+            currentIsoDate = scheduleData.schedule.semesterStartDate,
+            onDismiss = { showStartDatePicker = false },
+            onConfirm = { newIsoDate ->
+                onUpdateSchedule(scheduleData.schedule.copy(semesterStartDate = newIsoDate))
+                showStartDatePicker = false
+            }
         )
     }
 
@@ -1004,4 +1060,117 @@ private fun PasteJsonImportDialog(
             TextButton(onClick = onDismiss) { Text("取消") }
         }
     )
+}
+
+@Composable
+private fun ExportJsonStringDialog(
+    scheduleData: ScheduleFullData,
+    onDismiss: () -> Unit,
+    onNotify: (String) -> Unit
+) {
+    val context = LocalContext.current
+    val jsonString = remember(scheduleData) { ExportEngine.exportToJson(scheduleData) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("导出 JSON 字符串") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "可一键复制到剪贴板，或直接作为文本分享给同学/好友在拾光课表中粘贴导入。",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = jsonString,
+                    onValueChange = {},
+                    readOnly = true,
+                    minLines = 8,
+                    maxLines = 12,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = {
+                            val clipboard = context.getSystemService(ClipboardManager::class.java)
+                            clipboard?.setPrimaryClip(
+                                android.content.ClipData.newPlainText(
+                                    scheduleData.schedule.name,
+                                    jsonString
+                                )
+                            )
+                            onNotify("课表 JSON 字符串已复制到剪贴板")
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("一键复制")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_SUBJECT, "${scheduleData.schedule.name} - 拾光课表 JSON")
+                                putExtra(Intent.EXTRA_TEXT, jsonString)
+                            }
+                            context.startActivity(Intent.createChooser(shareIntent, "分享课表 JSON 文本"))
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("分享文本")
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("完成") }
+        }
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SemesterStartDatePickerDialog(
+    currentIsoDate: String,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit
+) {
+    val initialMillis = remember(currentIsoDate) {
+        val date = ScheduleEngine.parseLocalDate(currentIsoDate, LocalDate.of(LocalDate.now().year, 9, 1))
+        date.atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli()
+    }
+    val datePickerState = androidx.compose.material3.rememberDatePickerState(
+        initialSelectedDateMillis = initialMillis
+    )
+
+    androidx.compose.material3.DatePickerDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = {
+            Button(
+                onClick = {
+                    val millis = datePickerState.selectedDateMillis
+                    if (millis != null) {
+                        val picked = java.time.Instant.ofEpochMilli(millis)
+                            .atZone(java.time.ZoneOffset.UTC)
+                            .toLocalDate()
+                        onConfirm(picked.toString())
+                    } else {
+                        onDismiss()
+                    }
+                }
+            ) {
+                Text("确定")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("取消") }
+        }
+    ) {
+        androidx.compose.material3.DatePicker(state = datePickerState)
+    }
 }

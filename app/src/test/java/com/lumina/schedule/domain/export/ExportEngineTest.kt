@@ -68,7 +68,7 @@ class ExportEngineTest {
                   "teacher": "王盼盼",
                   "colorArgb": "#C78F9B",
                   "sessions": [
-                    { "dayOfWeek": 2, "startSlot": 1, "endSlot": 2, "locationOverride": "西主教503" }
+                    { "dayOfWeek": 2, "startSlot": 1, "endSlot": 2, "locationOverride": "西主教503", "weeks": "4-9,11,13-18" }
                   ]
                 }
               ]
@@ -79,11 +79,17 @@ class ExportEngineTest {
 
         val decoded = ExportEngine.importFromJson(aiResponse).getOrThrow()
         assertEquals("AI 识别课表", decoded.schedule.name)
+        assertEquals(20, decoded.schedule.totalWeeks)
         assertEquals(2, decoded.timeSlots.size)
         assertEquals(1, decoded.courses.size)
         assertEquals("基础化学", decoded.courses.first().course.name)
         assertEquals(0xFFC78F9B.toInt(), decoded.courses.first().course.colorArgb)
         assertEquals("西主教503", decoded.courses.first().sessions.first().locationOverride)
+        assertEquals(com.lumina.schedule.data.local.entity.WeekMode.CUSTOM, decoded.courses.first().sessions.first().weekMode)
+        assertEquals(
+            setOf(4, 5, 6, 7, 8, 9, 11, 13, 14, 15, 16, 17, 18),
+            decoded.courses.first().sessions.first().customWeekSet()
+        )
     }
 
     @Test

@@ -138,9 +138,12 @@ object TemplateSeeder {
         )
     }
 
+    fun defaultSemesterStartDate(today: LocalDate = LocalDate.now()): String {
+        return LocalDate.of(today.year, 9, 1).toString()
+    }
+
     fun defaultSemesterStartMonday(today: LocalDate = LocalDate.now()): String {
-        val mondayThisWeek = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
-        return mondayThisWeek.minusWeeks(2).toString()
+        return defaultSemesterStartDate(today)
     }
 
     fun defaultTimeSlotsForRole(
@@ -220,15 +223,15 @@ object TemplateSeeder {
     ): SeedScheduleBundle {
         val defaultName = name ?: when (role) {
             ScheduleRole.K12_STUDENT -> "我的新学期课表"
-            ScheduleRole.UNIVERSITY_STUDENT -> "2026 春季学期课表"
+            ScheduleRole.UNIVERSITY_STUDENT -> "2026 秋季学期课表"
             ScheduleRole.TEACHER -> "本学期授课安排"
         }
         val includeExtra = role == ScheduleRole.K12_STUDENT
         val schedule = ScheduleEntity(
             name = defaultName,
             roleType = role,
-            semesterStartDate = defaultSemesterStartMonday(today),
-            totalWeeks = if (role == ScheduleRole.UNIVERSITY_STUDENT) 18 else 20,
+            semesterStartDate = defaultSemesterStartDate(today),
+            totalWeeks = 20,
             showWeekend = role == ScheduleRole.UNIVERSITY_STUDENT,
             showMorningEvening = includeExtra,
             reminderEnabled = true,

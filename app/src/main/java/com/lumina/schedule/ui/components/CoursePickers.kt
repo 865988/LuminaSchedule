@@ -21,6 +21,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -85,6 +87,7 @@ fun WeekSelectorPanel(
     onStartWeekChange: (Int) -> Unit,
     onEndWeekChange: (Int) -> Unit,
     onToggleCustomWeek: (Int) -> Unit,
+    onSetCustomWeeks: (Set<Int>) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -121,6 +124,28 @@ fun WeekSelectorPanel(
                 )
             }
         } else {
+            val compactText = androidx.compose.runtime.remember(customWeeks) {
+                com.lumina.schedule.domain.engine.ScheduleEngine.formatWeekSetCompact(customWeeks)
+            }
+            var exprInput by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(compactText) }
+            androidx.compose.runtime.LaunchedEffect(compactText) {
+                val parsedCurrent = com.lumina.schedule.domain.engine.ScheduleEngine.parseWeekExpression(exprInput, totalWeeks)
+                if (parsedCurrent != customWeeks) {
+                    exprInput = compactText
+                }
+            }
+            androidx.compose.material3.OutlinedTextField(
+                value = exprInput,
+                onValueChange = { next ->
+                    exprInput = next
+                    val parsed = com.lumina.schedule.domain.engine.ScheduleEngine.parseWeekExpression(next, totalWeeks)
+                    onSetCustomWeeks(parsed)
+                },
+                label = { Text("快捷输入周次表达式（如 4-9,11,13-18）") },
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
