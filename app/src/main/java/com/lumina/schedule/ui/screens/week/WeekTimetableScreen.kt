@@ -119,7 +119,7 @@ fun WeekTimetableScreen(
     )
     val scope = rememberCoroutineScope()
 
-    LaunchedEffect(schedule.id) {
+    LaunchedEffect(schedule.id, schedule.semesterStartDate, schedule.totalWeeks) {
         val target = (currentWeek - 1).coerceIn(0, totalWeeks - 1)
         if (pagerState.currentPage != target) {
             pagerState.scrollToPage(target)
@@ -303,6 +303,8 @@ fun WeekTimetableScreen(
         }
     }
 
+    var pendingDeleteCourse by remember { mutableStateOf<Pair<Long, String>?>(null) }
+
     // Course detail modal sheet
     detailCourseId?.let { cid ->
         val cws = scheduleData.courses.firstOrNull { it.course.id == cid }
@@ -317,13 +319,40 @@ fun WeekTimetableScreen(
                 },
                 onDelete = {
                     detailCourseId = null
-                    onDeleteCourse(cws.course.id, cws.course.name)
+                    pendingDeleteCourse = cws.course.id to cws.course.name
                 },
                 onAddNote = { content -> onAddNote(cws.course.id, content) },
                 onToggleNote = onToggleNote,
                 onDeleteNote = onDeleteNote
             )
         }
+    }
+
+    pendingDeleteCourse?.let { (courseId, courseName) ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { pendingDeleteCourse = null },
+            containerColor = MaterialTheme.colorScheme.surface,
+            titleContentColor = MaterialTheme.colorScheme.onSurface,
+            textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            title = { Text("确认删除课程") },
+            text = { Text("确定要删除「$courseName」及其所有上课时段与备忘吗？此操作无法撤销。") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteCourse(courseId, courseName)
+                        pendingDeleteCourse = null
+                    },
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text("确认删除")
+                }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { pendingDeleteCourse = null }) {
+                    Text("取消")
+                }
+            }
+        )
     }
 
     // Course editor modal sheet

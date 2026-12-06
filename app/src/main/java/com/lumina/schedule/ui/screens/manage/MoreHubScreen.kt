@@ -111,6 +111,8 @@ fun MoreHubScreen(
     var showPasteJsonDialog by remember { mutableStateOf(false) }
     var showExportJsonDialog by remember { mutableStateOf(false) }
     var showStartDatePicker by remember { mutableStateOf(false) }
+    var showTotalWeeksDialog by remember { mutableStateOf(false) }
+    var pendingDeleteSchedule by remember { mutableStateOf<ScheduleEntity?>(null) }
     var isCheckingUpdate by remember { mutableStateOf(false) }
     var availableUpdate by remember { mutableStateOf<com.lumina.schedule.domain.update.ReleaseUpdateInfo?>(null) }
 
@@ -239,50 +241,32 @@ fun MoreHubScreen(
                     ) {
                         Text("当前课表设置", style = MaterialTheme.typography.titleMedium)
 
-                        // Total weeks stepper (1..30, default 20)
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                        // Total weeks wheel trigger (1..30, default 20)
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable { showTotalWeeksDialog = true }
                         ) {
-                            Column {
-                                Text("学期总周数", style = MaterialTheme.typography.bodyMedium)
-                                Text("可按本校校历自由设定（默认 20 周）", style = MaterialTheme.typography.labelMedium, color = luminaColors.subtleText)
-                            }
                             Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(30.dp)
-                                        .clip(CircleShape)
-                                        .background(MaterialTheme.colorScheme.surfaceVariant)
-                                        .clickable(enabled = sched.totalWeeks > 1) {
-                                            onUpdateSchedule(sched.copy(totalWeeks = (sched.totalWeeks - 1).coerceAtLeast(1)))
-                                        },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text("-", fontWeight = FontWeight.Bold)
+                                Column {
+                                    Text("学期总周数", style = MaterialTheme.typography.bodyMedium)
+                                    Text("滑动滚轮自由设定（默认 20 周）", style = MaterialTheme.typography.labelMedium, color = luminaColors.subtleText)
                                 }
                                 Text(
-                                    text = "${sched.totalWeeks} 周",
-                                    style = MaterialTheme.typography.bodyMedium,
+                                    text = "${sched.totalWeeks} 周 · 修改",
+                                    style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.primary
                                 )
-                                Box(
-                                    modifier = Modifier
-                                        .size(30.dp)
-                                        .clip(CircleShape)
-                                        .background(MaterialTheme.colorScheme.surfaceVariant)
-                                        .clickable(enabled = sched.totalWeeks < 30) {
-                                            onUpdateSchedule(sched.copy(totalWeeks = (sched.totalWeeks + 1).coerceAtMost(30)))
-                                        },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text("+", fontWeight = FontWeight.Bold)
-                                }
                             }
                         }
 
@@ -520,7 +504,7 @@ fun MoreHubScreen(
                                     )
                                 } else if (allSchedules.size > 1) {
                                     IconButton(
-                                        onClick = { onDeleteSchedule(item) },
+                                        onClick = { pendingDeleteSchedule = item },
                                         modifier = Modifier.size(30.dp)
                                     ) {
                                         Icon(
@@ -806,13 +790,51 @@ fun MoreHubScreen(
         )
     }
 
+    if (showTotalWeeksDialog && scheduleData != null) {
+        com.lumina.schedule.ui.components.TotalWeeksWheelDialog(
+            initialWeeks = scheduleData.schedule.totalWeeks,
+            onDismiss = { showTotalWeeksDialog = false },
+            onConfirm = { newWeeks ->
+                onUpdateSchedule(scheduleData.schedule.copy(totalWeeks = newWeeks))
+                showTotalWeeksDialog = false
+            }
+        )
+    }
+
     if (showStartDatePicker && scheduleData != null) {
-        SemesterStartDatePickerDialog(
+        com.lumina.schedule.ui.components.PerpetualCalendarDialog(
             currentIsoDate = scheduleData.schedule.semesterStartDate,
             onDismiss = { showStartDatePicker = false },
             onConfirm = { newIsoDate ->
                 onUpdateSchedule(scheduleData.schedule.copy(semesterStartDate = newIsoDate))
                 showStartDatePicker = false
+            }
+        )
+    }
+
+    pendingDeleteSchedule?.let { target ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteSchedule = null },
+            containerColor = MaterialTheme.colorScheme.surface,
+            titleContentColor = MaterialTheme.colorScheme.onSurface,
+            textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            title = { Text("确认删除课表") },
+            text = { Text("确定要删除课表「${target.name}」及其全部课程与作息设置吗？此操作无法撤销。") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteSchedule(target)
+                        pendingDeleteSchedule = null
+                    },
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text("确认删除")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteSchedule = null }) {
+                    Text("取消")
+                }
             }
         )
     }
@@ -1000,6 +1022,8 @@ private fun TimeSlotEditorSheet(
                 )
             }
 
+            var pickingTimeTarget by remember { mutableStateOf<Triple<Int, Boolean, String>?>(null) }
+
             slots.forEachIndexed { idx, slot ->
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1011,22 +1035,41 @@ private fun TimeSlotEditorSheet(
                         onValueChange = { slots[idx] = slot.copy(label = it) },
                         label = { Text("节次") },
                         singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.width(74.dp)
                     )
-                    OutlinedTextField(
-                        value = slot.startTime,
-                        onValueChange = { slots[idx] = slot.copy(startTime = it) },
-                        label = { Text("上课") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
-                    OutlinedTextField(
-                        value = slot.endTime,
-                        onValueChange = { slots[idx] = slot.copy(endTime = it) },
-                        label = { Text("下课") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { pickingTimeTarget = Triple(idx, true, slot.startTime) }
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text("上课", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(slot.startTime, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { pickingTimeTarget = Triple(idx, false, slot.endTime) }
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text("下课", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(slot.endTime, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+                        }
+                    }
                     IconButton(
                         onClick = { if (slots.size > 1) slots.removeAt(idx) },
                         modifier = Modifier.size(32.dp)
@@ -1034,6 +1077,21 @@ private fun TimeSlotEditorSheet(
                         Icon(Icons.Rounded.DeleteOutline, contentDescription = "删除节次", modifier = Modifier.size(18.dp))
                     }
                 }
+            }
+
+            pickingTimeTarget?.let { (slotIdx, isStart, initTime) ->
+                val slotName = slots.getOrNull(slotIdx)?.label ?: "${slotIdx + 1}"
+                com.lumina.schedule.ui.components.TimeWheelPickerDialog(
+                    title = "第 $slotName 节 · ${if (isStart) "上课时间" else "下课时间"}",
+                    initialHHmm = initTime,
+                    onDismiss = { pickingTimeTarget = null },
+                    onConfirm = { pickedHHmm ->
+                        slots.getOrNull(slotIdx)?.let { cur ->
+                            slots[slotIdx] = if (isStart) cur.copy(startTime = pickedHHmm) else cur.copy(endTime = pickedHHmm)
+                        }
+                        pickingTimeTarget = null
+                    }
+                )
             }
 
             Row(
@@ -1255,46 +1313,4 @@ private fun ExportJsonStringDialog(
             TextButton(onClick = onDismiss) { Text("完成") }
         }
     )
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun SemesterStartDatePickerDialog(
-    currentIsoDate: String,
-    onDismiss: () -> Unit,
-    onConfirm: (String) -> Unit
-) {
-    val initialMillis = remember(currentIsoDate) {
-        val date = ScheduleEngine.parseLocalDate(currentIsoDate, LocalDate.of(LocalDate.now().year, 9, 1))
-        date.atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli()
-    }
-    val datePickerState = androidx.compose.material3.rememberDatePickerState(
-        initialSelectedDateMillis = initialMillis
-    )
-
-    androidx.compose.material3.DatePickerDialog(
-        onDismissRequest = onDismiss,
-        confirmButton = {
-            Button(
-                onClick = {
-                    val millis = datePickerState.selectedDateMillis
-                    if (millis != null) {
-                        val picked = java.time.Instant.ofEpochMilli(millis)
-                            .atZone(java.time.ZoneOffset.UTC)
-                            .toLocalDate()
-                        onConfirm(picked.toString())
-                    } else {
-                        onDismiss()
-                    }
-                }
-            ) {
-                Text("确定")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("取消") }
-        }
-    ) {
-        androidx.compose.material3.DatePicker(state = datePickerState)
-    }
 }
