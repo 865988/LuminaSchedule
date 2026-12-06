@@ -128,22 +128,6 @@ fun MoreHubScreen(
         onNotify(if (granted) "已开启课前提醒通知权限" else "未授予通知权限，可在系统设置中开启")
     }
 
-    val exportIcsLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("text/calendar")
-    ) { uri ->
-        if (uri != null && scheduleData != null) {
-            scope.launch {
-                val ok = withContext(Dispatchers.IO) {
-                    runCatching {
-                        val ics = ExportEngine.exportToIcs(scheduleData)
-                        context.contentResolver.openOutputStream(uri)?.use { it.write(ics.toByteArray()) }
-                    }.isSuccess
-                }
-                onNotify(if (ok) "ICS 日历文件导出成功，可直接导入系统日历" else "ICS 导出失败")
-            }
-        }
-    }
-
     val currentWeek = remember(scheduleData) {
         scheduleData?.let { ScheduleEngine.calculateCurrentWeek(it.schedule, LocalDate.now()) } ?: 1
     }
@@ -615,29 +599,17 @@ fun MoreHubScreen(
                             ) {
                                 Icon(Icons.Rounded.Upload, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text("导出 JSON 字符串")
+                                Text("导出 JSON 格式")
                             }
                             OutlinedButton(
                                 onClick = { showPasteJsonDialog = true },
                                 shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier.weight(1f)
                             ) {
-                                Icon(Icons.Rounded.ContentPasteGo, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text("粘贴/AI 导入")
+                                Text("导入 JSON 格式")
                             }
-                        }
-
-                        OutlinedButton(
-                            onClick = {
-                                exportIcsLauncher.launch("${scheduleData.schedule.name}.ics")
-                            },
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Icon(Icons.Rounded.CalendarMonth, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("导出 .ics 通用日历（可导入系统/谷歌日历）")
                         }
                     }
                 }
@@ -1244,7 +1216,7 @@ private fun ExportJsonStringDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("导出 JSON 字符串") },
+        title = { Text("导出 JSON 格式") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
