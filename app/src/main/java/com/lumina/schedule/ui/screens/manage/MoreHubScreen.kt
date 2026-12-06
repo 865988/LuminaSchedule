@@ -983,6 +983,175 @@ private fun TimeSlotEditorSheet(
                 )
             }
 
+            // Smart auto-generator panel
+            var classDuration by remember { mutableIntStateOf(45) }
+            var shortBreak by remember { mutableIntStateOf(10) }
+            var longBreak by remember { mutableIntStateOf(20) }
+            var morningStart by remember { mutableStateOf(slots.firstOrNull()?.startTime ?: "08:30") }
+            var morningCount by remember { mutableIntStateOf(4) }
+            var afternoonStart by remember { mutableStateOf("14:20") }
+            var afternoonCount by remember { mutableIntStateOf(4) }
+            var eveningStart by remember { mutableStateOf("19:30") }
+            var eveningCount by remember { mutableIntStateOf(2) }
+            var pickingDurationKind by remember { mutableStateOf<String?>(null) }
+            var pickingSectionStart by remember { mutableStateOf<String?>(null) }
+
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.08f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "一键智能生成全天作息",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+
+                    // Duration & Break wheel triggers
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        AutoGenPill(
+                            label = "每节时长",
+                            value = "${classDuration}分",
+                            onClick = { pickingDurationKind = "duration" },
+                            modifier = Modifier.weight(1f)
+                        )
+                        AutoGenPill(
+                            label = "课间休息",
+                            value = "${shortBreak}分",
+                            onClick = { pickingDurationKind = "shortBreak" },
+                            modifier = Modifier.weight(1f)
+                        )
+                        AutoGenPill(
+                            label = "大课间",
+                            value = if (longBreak == 0) "关闭" else "${longBreak}分",
+                            onClick = { pickingDurationKind = "longBreak" },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    // Morning / Afternoon / Evening start time + period count
+                    SectionGenRow(
+                        title = "上午",
+                        startTime = morningStart,
+                        count = morningCount,
+                        onPickTime = { pickingSectionStart = "morning" },
+                        onCountChange = { morningCount = it.coerceIn(0, 6) }
+                    )
+                    SectionGenRow(
+                        title = "下午",
+                        startTime = afternoonStart,
+                        count = afternoonCount,
+                        onPickTime = { pickingSectionStart = "afternoon" },
+                        onCountChange = { afternoonCount = it.coerceIn(0, 6) }
+                    )
+                    SectionGenRow(
+                        title = "晚上",
+                        startTime = eveningStart,
+                        count = eveningCount,
+                        onPickTime = { pickingSectionStart = "evening" },
+                        onCountChange = { eveningCount = it.coerceIn(0, 4) }
+                    )
+
+                    Button(
+                        onClick = {
+                            val generated = ScheduleEngine.generateTimeSlots(
+                                scheduleId = schedule.id,
+                                classDurationMinutes = classDuration,
+                                shortBreakMinutes = shortBreak,
+                                longBreakMinutes = longBreak,
+                                morningStart = morningStart,
+                                morningCount = morningCount,
+                                afternoonStart = afternoonStart,
+                                afternoonCount = afternoonCount,
+                                eveningStart = eveningStart,
+                                eveningCount = eveningCount
+                            )
+                            if (generated.isNotEmpty()) {
+                                slots.clear()
+                                slots.addAll(generated)
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Text("按以上规则自动生成后续全部节次")
+                    }
+                }
+            }
+
+            when (pickingDurationKind) {
+                "duration" -> com.lumina.schedule.ui.components.NumberWheelDialog(
+                    title = "每节课上课时长",
+                    headerLabel = "滑动选择分钟数",
+                    range = 20..90,
+                    initialValue = classDuration,
+                    onDismiss = { pickingDurationKind = null },
+                    onConfirm = {
+                        classDuration = it
+                        pickingDurationKind = null
+                    }
+                )
+                "shortBreak" -> com.lumina.schedule.ui.components.NumberWheelDialog(
+                    title = "课间休息时长",
+                    headerLabel = "每节课之间的休息时间",
+                    range = 0..30,
+                    initialValue = shortBreak,
+                    onDismiss = { pickingDurationKind = null },
+                    onConfirm = {
+                        shortBreak = it
+                        pickingDurationKind = null
+                    }
+                )
+                "longBreak" -> com.lumina.schedule.ui.components.NumberWheelDialog(
+                    title = "大课间休息时长",
+                    headerLabel = "第 2 节后生效（0 表示关闭）",
+                    range = 0..45,
+                    initialValue = longBreak,
+                    onDismiss = { pickingDurationKind = null },
+                    onConfirm = {
+                        longBreak = it
+                        pickingDurationKind = null
+                    }
+                )
+            }
+
+            when (pickingSectionStart) {
+                "morning" -> com.lumina.schedule.ui.components.TimeWheelPickerDialog(
+                    title = "上午第 1 节起始时间",
+                    initialHHmm = morningStart,
+                    onDismiss = { pickingSectionStart = null },
+                    onConfirm = {
+                        morningStart = it
+                        pickingSectionStart = null
+                    }
+                )
+                "afternoon" -> com.lumina.schedule.ui.components.TimeWheelPickerDialog(
+                    title = "下午第 1 节起始时间",
+                    initialHHmm = afternoonStart,
+                    onDismiss = { pickingSectionStart = null },
+                    onConfirm = {
+                        afternoonStart = it
+                        pickingSectionStart = null
+                    }
+                )
+                "evening" -> com.lumina.schedule.ui.components.TimeWheelPickerDialog(
+                    title = "晚上第 1 节起始时间",
+                    initialHHmm = eveningStart,
+                    onDismiss = { pickingSectionStart = null },
+                    onConfirm = {
+                        eveningStart = it
+                        pickingSectionStart = null
+                    }
+                )
+            }
+
             var pickingTimeTarget by remember { mutableStateOf<Triple<Int, Boolean, String>?>(null) }
 
             slots.forEachIndexed { idx, slot ->
@@ -1274,4 +1443,95 @@ private fun ExportJsonStringDialog(
             TextButton(onClick = onDismiss) { Text("完成") }
         }
     )
+}
+
+@Composable
+private fun AutoGenPill(
+    label: String,
+    value: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surface,
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(value, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+        }
+    }
+}
+
+@Composable
+private fun SectionGenRow(
+    title: String,
+    startTime: String,
+    count: Int,
+    onPickTime: () -> Unit,
+    onCountChange: (Int) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.width(38.dp)
+        )
+        Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = MaterialTheme.colorScheme.surface,
+            modifier = Modifier
+                .clip(RoundedCornerShape(10.dp))
+                .clickable(onClick = onPickTime)
+        ) {
+            Text(
+                text = "从 $startTime 起",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+            )
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.surface)
+                    .clickable(enabled = count > 0) { onCountChange(count - 1) },
+                contentAlignment = Alignment.Center
+            ) {
+                Text("-", fontWeight = FontWeight.Bold)
+            }
+            Text(
+                text = "${count}节",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold
+            )
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.surface)
+                    .clickable { onCountChange(count + 1) },
+                contentAlignment = Alignment.Center
+            ) {
+                Text("+", fontWeight = FontWeight.Bold)
+            }
+        }
+    }
 }

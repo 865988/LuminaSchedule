@@ -450,4 +450,65 @@ object ScheduleEngine {
         parts += if (rangeStart == prev) "$rangeStart" else "$rangeStart-$prev"
         return parts.joinToString(",")
     }
+
+    /**
+     * Auto-generates a full day's bell schedule from class duration, short break, optional long break
+     * (applied after the 2nd period of morning/afternoon), and section start times & counts.
+     */
+    fun generateTimeSlots(
+        scheduleId: Long,
+        classDurationMinutes: Int,
+        shortBreakMinutes: Int,
+        longBreakMinutes: Int,
+        morningStart: String,
+        morningCount: Int,
+        afternoonStart: String,
+        afternoonCount: Int,
+        eveningStart: String,
+        eveningCount: Int
+    ): List<TimeSlotEntity> {
+        val duration = classDurationMinutes.coerceIn(10, 180).toLong()
+        val shortBreak = shortBreakMinutes.coerceIn(0, 60).toLong()
+        val longBreak = longBreakMinutes.coerceIn(0, 90).toLong()
+        val result = mutableListOf<TimeSlotEntity>()
+        var slotIdx = 1
+
+        fun appendSection(
+            startHHmm: String,
+            count: Int,
+            section: com.lumina.schedule.data.local.entity.SlotSection
+        ) {
+            if (count <= 0) return
+            var cursor = parseLocalTime(startHHmm)
+            for (i in 1..count) {
+                val end = cursor.plusMinutes(duration)
+                result += TimeSlotEntity(
+                    scheduleId = scheduleId,
+                    slotIndex = slotIdx,
+                    label = slotIdx.toString(),
+                    section = section,
+                    startTime = "%02d:%02d".format(cursor.hour, cursor.minute),
+                    endTime = "%02d:%02d".format(end.hour, end.minute)
+                )
+                slotIdx++
+                val breakMin = if (
+                    longBreak > 0 &&
+                    (section == com.lumina.schedule.data.local.entity.SlotSection.MORNING ||
+                        section == com.lumina.schedule.data.local.entity.SlotSection.AFTERNOON) &&
+                    i == 2 &&
+                    count >= 3
+                ) {
+                    longBreak
+                } else {
+                    shortBreak
+                }
+                cursor = end.plusMinutes(breakMin)
+            }
+        }
+
+        appendSection(morningStart, morningCount, com.lumina.schedule.data.local.entity.SlotSection.MORNING)
+        appendSection(afternoonStart, afternoonCount, com.lumina.schedule.data.local.entity.SlotSection.AFTERNOON)
+        appendSection(eveningStart, eveningCount, com.lumina.schedule.data.local.entity.SlotSection.EVENING)
+        return result
+    }
 }

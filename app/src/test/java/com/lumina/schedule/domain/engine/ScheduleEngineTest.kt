@@ -116,4 +116,29 @@ class ScheduleEngineTest {
         assertEquals(setOf(4, 9, 13, 17), sparse)
         assertEquals("4,9,13,17", ScheduleEngine.formatWeekSetCompact(sparse))
     }
+
+    @Test
+    fun generateTimeSlots_computesMorningAfternoonEveningWithLongBreak() {
+        val slots = ScheduleEngine.generateTimeSlots(
+            scheduleId = 1L,
+            classDurationMinutes = 45,
+            shortBreakMinutes = 10,
+            longBreakMinutes = 20,
+            morningStart = "08:30",
+            morningCount = 4,
+            afternoonStart = "14:20",
+            afternoonCount = 4,
+            eveningStart = "19:30",
+            eveningCount = 2
+        )
+
+        assertEquals(10, slots.size)
+        assertEquals("08:30" to "09:15", slots[0].startTime to slots[0].endTime)
+        assertEquals("09:25" to "10:10", slots[1].startTime to slots[1].endTime)
+        assertEquals("10:30" to "11:15", slots[2].startTime to slots[2].endTime) // 20min long break
+        assertEquals("11:25" to "12:10", slots[3].startTime to slots[3].endTime)
+        assertEquals("14:20" to "15:05", slots[4].startTime to slots[4].endTime)
+        assertEquals("19:30" to "20:15", slots[8].startTime to slots[8].endTime)
+        assertEquals("20:25" to "21:10", slots[9].startTime to slots[9].endTime)
+    }
 }

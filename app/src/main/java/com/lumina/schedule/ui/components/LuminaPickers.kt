@@ -76,6 +76,13 @@ fun WheelPickerColumn(
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = safeInitial)
     val flingBehavior = rememberSnapFlingBehavior(lazyListState = listState)
     val scope = rememberCoroutineScope()
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val view = androidx.compose.ui.platform.LocalView.current
+    var lastTickedIndex by remember { mutableIntStateOf(safeInitial) }
+
+    LaunchedEffect(Unit) {
+        WheelTickFeedback.warmUp(context)
+    }
 
     val centerIndex by remember {
         derivedStateOf {
@@ -91,6 +98,10 @@ fun WheelPickerColumn(
 
     LaunchedEffect(centerIndex) {
         if (centerIndex in items.indices) {
+            if (centerIndex != lastTickedIndex) {
+                lastTickedIndex = centerIndex
+                WheelTickFeedback.playTick(context, view)
+            }
             onSelectedIndexChange(centerIndex)
         }
     }
@@ -267,6 +278,39 @@ fun TotalWeeksWheelDialog(
             selectedIndex = selectedIdx,
             onSelectedIndexChange = { selectedIdx = it },
             headerLabel = "周数（1 - 30 周）",
+            modifier = Modifier.fillMaxWidth()
+        )
+    }
+}
+
+/**
+ * Reusable single-column numeric wheel dialog (e.g. class duration or break minutes).
+ */
+@Composable
+fun NumberWheelDialog(
+    title: String,
+    headerLabel: String,
+    range: IntRange,
+    initialValue: Int,
+    unitSuffix: String = "分钟",
+    onDismiss: () -> Unit,
+    onConfirm: (Int) -> Unit
+) {
+    val values = remember(range) { range.toList() }
+    val labels = remember(values, unitSuffix) { values.map { "$it $unitSuffix" } }
+    val initIdx = values.indexOf(initialValue).takeIf { it >= 0 } ?: 0
+    var selectedIdx by remember { mutableIntStateOf(initIdx) }
+
+    WheelModalContainer(
+        title = title,
+        onDismiss = onDismiss,
+        onConfirm = { onConfirm(values[selectedIdx]) }
+    ) {
+        WheelPickerColumn(
+            items = labels,
+            selectedIndex = selectedIdx,
+            onSelectedIndexChange = { selectedIdx = it },
+            headerLabel = headerLabel,
             modifier = Modifier.fillMaxWidth()
         )
     }
