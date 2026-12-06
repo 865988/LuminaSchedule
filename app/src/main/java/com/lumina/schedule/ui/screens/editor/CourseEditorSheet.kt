@@ -306,38 +306,7 @@ fun CourseEditorSheet(
             }
 
             // Sessions header
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column {
-                    Text("上课时间", style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        text = "连堂请把起止节次设连续；一周上多次可点右侧新增",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                OutlinedButton(
-                    onClick = {
-                        sessions.add(
-                            EditableSession(
-                                dayOfWeek = ((sessions.lastOrNull()?.dayOfWeek ?: 1) % 5) + 1,
-                                startSlot = 1,
-                                endSlot = 2.coerceAtMost(maxSlot),
-                                startWeek = 1,
-                                endWeek = schedule.totalWeeks
-                            )
-                        )
-                    },
-                    shape = RoundedCornerShape(12.dp)
-                ) {
-                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("新增一次")
-                }
-            }
+            Text("上课时间", style = MaterialTheme.typography.titleMedium)
 
             // Session cards
             sessions.forEachIndexed { index, session ->
@@ -351,6 +320,29 @@ fun CourseEditorSheet(
                     onUpdate = { updated -> sessions[index] = updated },
                     onRemove = { sessions.removeAt(index) }
                 )
+            }
+
+            // Full-width button below session cards so it is never squeezed and always easy to tap
+            OutlinedButton(
+                onClick = {
+                    sessions.add(
+                        EditableSession(
+                            dayOfWeek = ((sessions.lastOrNull()?.dayOfWeek ?: 1) % 5) + 1,
+                            startSlot = 1,
+                            endSlot = 2.coerceAtMost(maxSlot),
+                            startWeek = 1,
+                            endWeek = schedule.totalWeeks
+                        )
+                    )
+                },
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(46.dp)
+            ) {
+                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("再添加一个上课时段（一周上多次）")
             }
 
             // Conflict warning banner (non-blocking — user can still save & view side-by-side)
