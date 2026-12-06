@@ -28,6 +28,7 @@ data class AppearanceSettings(
     val fontScale: Float = 1.0f,
     val showGridLines: Boolean = true,
     val showNonCurrentWeek: Boolean = true,
+    val showCardNote: Boolean = true,
     val onboardingCompleted: Boolean = false
 )
 
@@ -44,6 +45,7 @@ class AppearancePreferences(private val context: Context) {
         val FONT_SCALE = floatPreferencesKey("font_scale")
         val SHOW_GRID_LINES = booleanPreferencesKey("show_grid_lines")
         val SHOW_NON_CURRENT_WEEK = booleanPreferencesKey("show_non_current_week")
+        val SHOW_CARD_NOTE = booleanPreferencesKey("show_card_note")
         val ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
     }
 
@@ -63,6 +65,7 @@ class AppearancePreferences(private val context: Context) {
             fontScale = (prefs[Keys.FONT_SCALE] ?: 1.0f).coerceIn(0.85f, 1.20f),
             showGridLines = prefs[Keys.SHOW_GRID_LINES] ?: true,
             showNonCurrentWeek = prefs[Keys.SHOW_NON_CURRENT_WEEK] ?: true,
+            showCardNote = prefs[Keys.SHOW_CARD_NOTE] ?: true,
             onboardingCompleted = prefs[Keys.ONBOARDING_COMPLETED] ?: false
         )
     }
@@ -111,6 +114,10 @@ class AppearancePreferences(private val context: Context) {
 
     suspend fun updateShowNonCurrentWeek(show: Boolean) {
         context.appearanceDataStore.edit { it[Keys.SHOW_NON_CURRENT_WEEK] = show }
+    }
+
+    suspend fun updateShowCardNote(show: Boolean) {
+        context.appearanceDataStore.edit { it[Keys.SHOW_CARD_NOTE] = show }
     }
 
     suspend fun setOnboardingCompleted(completed: Boolean) {

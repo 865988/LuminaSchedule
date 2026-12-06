@@ -8,6 +8,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -42,6 +43,7 @@ import androidx.compose.material.icons.rounded.Upload
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -93,12 +95,12 @@ fun MoreHubScreen(
     allSchedules: List<ScheduleEntity>,
     appearance: AppearanceSettings,
     bottomBarPadding: PaddingValues,
-    onCreateSchedule: (String, ScheduleRole, Boolean, Boolean, Boolean) -> Unit,
+    onCreateSchedule: (String, ScheduleRole, Boolean, Int, Boolean) -> Unit,
     onApplyTemplate: (com.lumina.schedule.data.seed.ScheduleTemplateId) -> Unit,
     onSwitchSchedule: (Long) -> Unit,
     onUpdateSchedule: (ScheduleEntity) -> Unit,
     onDeleteSchedule: (ScheduleEntity) -> Unit,
-    onSaveTimeSlots: (Long, List<TimeSlotEntity>) -> Unit,
+    onSaveTimeSlots: (Long, List<TimeSlotEntity>, String?, String?, Int) -> Unit,
     onImportBackupJson: (String) -> Unit,
     onNotify: (String) -> Unit
 ) {
@@ -291,19 +293,33 @@ fun MoreHubScreen(
                             }
                         }
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column {
-                                Text("显示周六、周日", style = MaterialTheme.typography.bodyMedium)
-                                Text("关闭后呈现更舒展的五日视图", style = MaterialTheme.typography.labelMedium, color = luminaColors.subtleText)
-                            }
-                            Switch(
-                                checked = sched.showWeekend,
-                                onCheckedChange = { onUpdateSchedule(sched.copy(showWeekend = it)) }
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("每周显示天数", style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                "高中单休可选 6 天（周一～周六），不浪费周日空白列",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = luminaColors.subtleText
                             )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                listOf(
+                                    5 to "5天 (周一~五)",
+                                    6 to "6天 (周一~六)",
+                                    7 to "7天 (周一~日)"
+                                ).forEach { (days, label) ->
+                                    FilterChip(
+                                        selected = sched.effectiveDisplayDays == days,
+                                        onClick = {
+                                            onUpdateSchedule(
+                                                sched.copy(
+                                                    displayDays = days,
+                                                    showWeekend = days > 5
+                                                )
+                                            )
+                                        },
+                                        label = { Text(label, style = MaterialTheme.typography.labelMedium) }
+                                    )
+                                }
+                            }
                         }
 
                         Row(
@@ -725,8 +741,8 @@ fun MoreHubScreen(
     if (showCreateScheduleDialog) {
         CreateScheduleDialog(
             onDismiss = { showCreateScheduleDialog = false },
-            onCreate = { name, role, extra, weekend, demo ->
-                onCreateSchedule(name, role, extra, weekend, demo)
+            onCreate = { name, role, extra, displayDays, demo ->
+                onCreateSchedule(name, role, extra, displayDays, demo)
                 showCreateScheduleDialog = false
             }
         )
@@ -805,8 +821,14 @@ fun MoreHubScreen(
             schedule = scheduleData.schedule,
             initialSlots = scheduleData.timeSlots,
             onDismiss = { showTimeSlotEditor = false },
-            onSave = { updatedSlots ->
-                onSaveTimeSlots(scheduleData.schedule.id, updatedSlots)
+            onSave = { updatedSlots, lunchLabel, eveningLabel, shiftDelta ->
+                onSaveTimeSlots(
+                    scheduleData.schedule.id,
+                    updatedSlots,
+                    lunchLabel,
+                    eveningLabel,
+                    shiftDelta
+                )
                 showTimeSlotEditor = false
             }
         )
@@ -867,12 +889,12 @@ private fun StatBarRow(
 @Composable
 private fun CreateScheduleDialog(
     onDismiss: () -> Unit,
-    onCreate: (name: String, role: ScheduleRole, includeMorningEvening: Boolean, showWeekend: Boolean, loadDemo: Boolean) -> Unit
+    onCreate: (name: String, role: ScheduleRole, includeMorningEvening: Boolean, displayDays: Int, loadDemo: Boolean) -> Unit
 ) {
     var name by remember { mutableStateOf("") }
     var role by remember { mutableStateOf(ScheduleRole.UNIVERSITY_STUDENT) }
     var includeExtra by remember { mutableStateOf(false) }
-    var showWeekend by remember { mutableStateOf(false) }
+    var displayDays by remember { mutableIntStateOf(5) }
     var loadDemo by remember { mutableStateOf(true) }
 
     AlertDialog(
@@ -910,13 +932,17 @@ private fun CreateScheduleDialog(
                     Text("包含早读 / 晚自习", style = MaterialTheme.typography.bodyMedium)
                     Switch(checked = includeExtra, onCheckedChange = { includeExtra = it })
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("显示周六日", style = MaterialTheme.typography.bodyMedium)
-                    Switch(checked = showWeekend, onCheckedChange = { showWeekend = it })
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("每周显示天数", style = MaterialTheme.typography.bodyMedium)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(5 to "5天", 6 to "6天(含周六)", 7 to "7天").forEach { (days, label) ->
+                            FilterChip(
+                                selected = displayDays == days,
+                                onClick = { displayDays = days },
+                                label = { Text(label, style = MaterialTheme.typography.labelMedium) }
+                            )
+                        }
+                    }
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -929,7 +955,7 @@ private fun CreateScheduleDialog(
             }
         },
         confirmButton = {
-            Button(onClick = { onCreate(name.trim(), role, includeExtra, showWeekend, loadDemo) }) {
+            Button(onClick = { onCreate(name.trim(), role, includeExtra, displayDays, loadDemo) }) {
                 Text("创建")
             }
         },
@@ -945,10 +971,13 @@ private fun TimeSlotEditorSheet(
     schedule: ScheduleEntity,
     initialSlots: List<TimeSlotEntity>,
     onDismiss: () -> Unit,
-    onSave: (List<TimeSlotEntity>) -> Unit
+    onSave: (List<TimeSlotEntity>, String, String, Int) -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val slots = remember { mutableStateListOf<TimeSlotEntity>().apply { addAll(initialSlots) } }
+    var lunchBreakLabel by remember { mutableStateOf(schedule.lunchBreakLabel) }
+    var eveningBreakLabel by remember { mutableStateOf(schedule.eveningBreakLabel) }
+    var prependedCount by remember { mutableIntStateOf(0) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -964,12 +993,29 @@ private fun TimeSlotEditorSheet(
         ) {
             Text("作息时间表编辑", style = MaterialTheme.typography.titleLarge)
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FilterChip(
+                    selected = false,
+                    onClick = {
+                        slots.clear()
+                        slots.addAll(TemplateSeeder.highSchoolTimeSlots(schedule.id, includeMorningRead = false))
+                        lunchBreakLabel = "午休"
+                        eveningBreakLabel = "晚读（18:50-19:15）"
+                        prependedCount = 0
+                    },
+                    label = { Text("套用高中(5+4+晚3)") }
+                )
                 FilterChip(
                     selected = false,
                     onClick = {
                         slots.clear()
                         slots.addAll(TemplateSeeder.defaultTimeSlotsForRole(ScheduleRole.K12_STUDENT, true, schedule.id))
+                        lunchBreakLabel = "午休"
+                        eveningBreakLabel = "晚自习"
+                        prependedCount = 0
                     },
                     label = { Text("套用中小学(含早晚)") }
                 )
@@ -978,9 +1024,49 @@ private fun TimeSlotEditorSheet(
                     onClick = {
                         slots.clear()
                         slots.addAll(TemplateSeeder.defaultTimeSlotsForRole(ScheduleRole.UNIVERSITY_STUDENT, false, schedule.id))
+                        lunchBreakLabel = "午休"
+                        eveningBreakLabel = ""
+                        prependedCount = 0
                     },
                     label = { Text("套用大学 10 节") }
                 )
+            }
+
+            // Section divider banners (午休 / 晚读)
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text("课表时段分隔横条（留空则隐藏）", style = MaterialTheme.typography.labelLarge)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = lunchBreakLabel,
+                            onValueChange = { lunchBreakLabel = it },
+                            label = { Text("上午→下午") },
+                            placeholder = { Text("如 午休") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = eveningBreakLabel,
+                            onValueChange = { eveningBreakLabel = it },
+                            label = { Text("下午→晚间") },
+                            placeholder = { Text("如 晚读(18:50-19:15)") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1.3f)
+                        )
+                    }
+                }
             }
 
             // Smart auto-generator panel
@@ -1076,6 +1162,7 @@ private fun TimeSlotEditorSheet(
                             if (generated.isNotEmpty()) {
                                 slots.clear()
                                 slots.addAll(generated)
+                                prependedCount = 0
                             }
                         },
                         modifier = Modifier.fillMaxWidth(),
@@ -1154,11 +1241,45 @@ private fun TimeSlotEditorSheet(
 
             var pickingTimeTarget by remember { mutableStateOf<Triple<Int, Boolean, String>?>(null) }
 
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "节次列表（点时段可切换）",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                FilledTonalButton(
+                    onClick = {
+                        slots.add(
+                            0,
+                            TimeSlotEntity(
+                                scheduleId = schedule.id,
+                                slotIndex = 1,
+                                label = "早读",
+                                section = SlotSection.MORNING_EXTRA,
+                                startTime = "07:20",
+                                endTime = "07:50"
+                            )
+                        )
+                        prependedCount += 1
+                    },
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("顶部插入早读", style = MaterialTheme.typography.labelMedium)
+                }
+            }
+
             slots.forEachIndexed { idx, slot ->
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     OutlinedTextField(
                         value = slot.label,
@@ -1166,8 +1287,26 @@ private fun TimeSlotEditorSheet(
                         label = { Text("节次") },
                         singleLine = true,
                         shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.width(74.dp)
+                        modifier = Modifier.width(64.dp)
                     )
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable {
+                                val sections = SlotSection.entries
+                                val nextSection = sections[(sections.indexOf(slot.section) + 1) % sections.size]
+                                slots[idx] = slot.copy(section = nextSection)
+                            }
+                    ) {
+                        Text(
+                            text = slot.section.displayName,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp)
+                        )
+                    }
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
@@ -1177,7 +1316,7 @@ private fun TimeSlotEditorSheet(
                             .clickable { pickingTimeTarget = Triple(idx, true, slot.startTime) }
                     ) {
                         Column(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             Text("上课", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1193,7 +1332,7 @@ private fun TimeSlotEditorSheet(
                             .clickable { pickingTimeTarget = Triple(idx, false, slot.endTime) }
                     ) {
                         Column(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             Text("下课", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1201,8 +1340,15 @@ private fun TimeSlotEditorSheet(
                         }
                     }
                     IconButton(
-                        onClick = { if (slots.size > 1) slots.removeAt(idx) },
-                        modifier = Modifier.size(32.dp)
+                        onClick = {
+                            if (slots.size > 1) {
+                                if (idx == 0 && prependedCount > 0) {
+                                    prependedCount -= 1
+                                }
+                                slots.removeAt(idx)
+                            }
+                        },
+                        modifier = Modifier.size(30.dp)
                     ) {
                         Icon(Icons.Rounded.DeleteOutline, contentDescription = "删除节次", modifier = Modifier.size(18.dp))
                     }
@@ -1232,15 +1378,23 @@ private fun TimeSlotEditorSheet(
             ) {
                 OutlinedButton(
                     onClick = {
-                        val nextIdx = slots.size + 1
+                        val eveningCountSoFar = slots.count { it.section == SlotSection.EVENING }
+                        val lastEvening = slots.lastOrNull { it.section == SlotSection.EVENING }
+                        val (nextStart, nextEnd) = if (lastEvening != null) {
+                            val st = ScheduleEngine.parseLocalTime(lastEvening.endTime).plusMinutes(15)
+                            val et = st.plusMinutes(40)
+                            "%02d:%02d".format(st.hour, st.minute) to "%02d:%02d".format(et.hour, et.minute)
+                        } else {
+                            "19:20" to "20:05"
+                        }
                         slots.add(
                             TimeSlotEntity(
                                 scheduleId = schedule.id,
-                                slotIndex = nextIdx,
-                                label = nextIdx.toString(),
+                                slotIndex = slots.size + 1,
+                                label = "晚${eveningCountSoFar + 1}",
                                 section = SlotSection.EVENING,
-                                startTime = "20:50",
-                                endTime = "21:35"
+                                startTime = nextStart,
+                                endTime = nextEnd
                             )
                         )
                     },
@@ -1249,10 +1403,17 @@ private fun TimeSlotEditorSheet(
                 ) {
                     Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("增加一节")
+                    Text("底部加晚自习")
                 }
                 Button(
-                    onClick = { onSave(slots.toList()) },
+                    onClick = {
+                        onSave(
+                            slots.toList(),
+                            lunchBreakLabel.trim(),
+                            eveningBreakLabel.trim(),
+                            prependedCount
+                        )
+                    },
                     modifier = Modifier.weight(1f),
                     shape = RoundedCornerShape(14.dp)
                 ) {

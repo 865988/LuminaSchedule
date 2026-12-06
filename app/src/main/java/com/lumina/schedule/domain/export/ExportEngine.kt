@@ -77,15 +77,17 @@ object ExportEngine {
 【填写规则】
 1. schedule.roleType 只能取："K12_STUDENT"（中小学）、"UNIVERSITY_STUDENT"（大学/研究生）、"TEACHER"（教师）。
 2. schedule.semesterStartDate 格式为 "yyyy-MM-dd"，默认填本学期第一周起始日期（如 "2026-09-01"）；totalWeeks 默认 20。
-3. timeSlots 按图片左侧节次顺序填写（如教务表按四大节排课，可展开为 1-8 小节或按大节编号）：slotIndex 从 1 递增；section 取 "MORNING_EXTRA" / "MORNING" / "AFTERNOON" / "EVENING"；startTime 与 endTime 为 "HH:mm"。
-4. courses 中同名课程合并为一项，多个上课时段放入 sessions：
+3. schedule.displayDays 填 5（周一~五）、6（周一~六）或 7（周一~日），按图片实际列数填写；若有「午休」「晚读（18:50-19:15）」等横条，可填入 lunchBreakLabel 与 eveningBreakLabel（无则留空 ""）。
+4. timeSlots 按图片左侧节次顺序填写（如教务表按四大节排课，可展开为 1-8 小节或按大节编号）：slotIndex 从 1 递增；section 取 "MORNING_EXTRA"（早读/早自习）/ "MORNING"（上午）/ "AFTERNOON"（下午）/ "EVENING"（晚间/晚自习）；startTime 与 endTime 为 "HH:mm"。
+5. courses 中同名且同班级的课程合并为一项，多个上课时段放入 sessions：
    - colorArgb 可填莫兰迪十六进制色值（如 "#89A3BC"、"#D69FA6"、"#8FB3A0"、"#DAB792"、"#A69BC4"、"#D2C088"）；
    - dayOfWeek：1=周一 .. 7=周日；startSlot/endSlot 对应 slotIndex；
    - locationOverride 填该时段教室；
+   - note 可填值班、检查卫生、查寝等附加说明，将在课表卡片上展示；
    - 如果是不固定周次（如 4-9,11,13-18 或 4,9,13,17 或 10），直接设 weekMode="CUSTOM" 并在 weeks（或 customWeeksCsv）填 "4-9,11,13-18" 即可，无需展开！
    - 连续周次可设 weekMode="ALL"/"ODD"/"EVEN" 并填 startWeek 与 endWeek。
-5. 同一格子若存在不同周次的另一门课（如第 10 周劳动教育），请分别作为独立课程条目输出，不要遗漏。
-6. 教师课表请将授课班级填入 targetClass。
+6. 同一格子若存在不同周次的另一门课（如第 10 周劳动教育），请分别作为独立课程条目输出，不要遗漏。
+7. 教师课表请将授课班级填入 targetClass；同一学科教不同班级时建议拆分为独立条目并配不同颜色。
 
 【JSON 模板】
 {
@@ -95,7 +97,9 @@ object ExportEngine {
     "roleType": "UNIVERSITY_STUDENT",
     "semesterStartDate": "2026-09-01",
     "totalWeeks": 20,
-    "showWeekend": false
+    "displayDays": 5,
+    "lunchBreakLabel": "午休",
+    "eveningBreakLabel": ""
   },
   "timeSlots": [
     { "slotIndex": 1, "label": "1", "section": "MORNING", "startTime": "08:30", "endTime": "09:15" }
@@ -141,18 +145,7 @@ object ExportEngine {
             }.getOrDefault(com.lumina.schedule.data.local.entity.ScheduleRole.UNIVERSITY_STUDENT)
 
             val defaultSept1 = LocalDate.of(LocalDate.now().year, 9, 1).toString()
-            val schedule = ScheduleEntity(
-                id = 0L,
-                name = scheduleName,
-                roleType = roleType,
-                semesterStartDate = scheduleObj.str("semesterStartDate").ifBlank { defaultSept1 },
-                totalWeeks = scheduleObj.int("totalWeeks", 20).coerceIn(1, 30),
-                showWeekend = scheduleObj.bool("showWeekend", false),
-                showMorningEvening = scheduleObj.bool("showMorningEvening", false),
-                reminderEnabled = scheduleObj.bool("reminderEnabled", true),
-                reminderLeadMinutes = scheduleObj.int("reminderLeadMinutes", 15).coerceIn(1, 120),
-                isActive = true
-            )
+            val totalWeeks = scheduleObj.int("totalWeeks", 20).coerceIn(1, 30)
 
             val slotsArray = root["timeSlots"] as? kotlinx.serialization.json.JsonArray
                 ?: error("缺少 timeSlots 作息时间表")
@@ -207,7 +200,7 @@ object ExportEngine {
                     val endSlot = sObj.int("endSlot", startSlot).coerceAtLeast(startSlot)
                     val rawWeekExpr = sObj.str("weeks").ifBlank { sObj.str("customWeeksCsv") }
                     val parsedExprWeeks = if (rawWeekExpr.isNotBlank()) {
-                        ScheduleEngine.parseWeekExpression(rawWeekExpr, schedule.totalWeeks.coerceAtLeast(30))
+                        ScheduleEngine.parseWeekExpression(rawWeekExpr, totalWeeks.coerceAtLeast(30))
                     } else {
                         emptySet()
                     }
@@ -223,7 +216,7 @@ object ExportEngine {
                         else -> com.lumina.schedule.data.local.entity.WeekMode.ALL
                     }
                     val startW = sObj.int("startWeek", parsedExprWeeks.minOrNull() ?: 1).coerceAtLeast(1)
-                    val endW = sObj.int("endWeek", parsedExprWeeks.maxOrNull() ?: schedule.totalWeeks).coerceAtLeast(startW)
+                    val endW = sObj.int("endWeek", parsedExprWeeks.maxOrNull() ?: totalWeeks).coerceAtLeast(startW)
                     val finalCustomCsv = if (finalMode == com.lumina.schedule.data.local.entity.WeekMode.CUSTOM) {
                         parsedExprWeeks.sorted().joinToString(",")
                     } else {
@@ -260,6 +253,46 @@ object ExportEngine {
 
                 BackupCourseBundle(course = courseEntity, sessions = sessions, notes = notes)
             }
+
+            val maxSessionDay = courses.flatMap { it.sessions }.maxOfOrNull { it.dayOfWeek } ?: 5
+            val explicitDisplayDays = if (scheduleObj.containsKey("displayDays")) {
+                scheduleObj.int("displayDays", 5).coerceIn(5, 7)
+            } else {
+                null
+            }
+            val legacyShowWeekend = scheduleObj.bool("showWeekend", false)
+            val resolvedDisplayDays = explicitDisplayDays ?: when {
+                maxSessionDay >= 7 -> 7
+                maxSessionDay == 6 -> 6
+                legacyShowWeekend -> 7
+                else -> 5
+            }
+            val lunchBreakLabel = if (scheduleObj.containsKey("lunchBreakLabel")) {
+                scheduleObj.str("lunchBreakLabel")
+            } else {
+                "午休"
+            }
+            val eveningBreakLabel = if (scheduleObj.containsKey("eveningBreakLabel")) {
+                scheduleObj.str("eveningBreakLabel")
+            } else {
+                ""
+            }
+
+            val schedule = ScheduleEntity(
+                id = 0L,
+                name = scheduleName,
+                roleType = roleType,
+                semesterStartDate = scheduleObj.str("semesterStartDate").ifBlank { defaultSept1 },
+                totalWeeks = totalWeeks,
+                showWeekend = resolvedDisplayDays > 5,
+                displayDays = resolvedDisplayDays,
+                showMorningEvening = scheduleObj.bool("showMorningEvening", false),
+                lunchBreakLabel = lunchBreakLabel,
+                eveningBreakLabel = eveningBreakLabel,
+                reminderEnabled = scheduleObj.bool("reminderEnabled", true),
+                reminderLeadMinutes = scheduleObj.int("reminderLeadMinutes", 15).coerceIn(1, 120),
+                isActive = true
+            )
 
             LuminaBackupPayload(
                 schemaVersion = root.int("schemaVersion", 1),
@@ -459,7 +492,7 @@ object ExportEngine {
             subtitlePaint
         )
 
-        val dayCount = if (data.schedule.showWeekend) 7 else 5
+        val dayCount = data.schedule.effectiveDisplayDays
         val weekDates = ScheduleEngine.datesForWeek(data.schedule, weekNumber)
         val dayLabels = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
 
@@ -469,8 +502,17 @@ object ExportEngine {
         val gridTop = 290f
         val gridBottom = height - 90f
         val colWidth = (gridRight - gridLeft) / dayCount
+
+        val rows = ScheduleEngine.buildTimetableRows(
+            timeSlots = data.timeSlots,
+            lunchBreakLabel = data.schedule.lunchBreakLabel,
+            eveningBreakLabel = data.schedule.eveningBreakLabel
+        )
+        val dividerCount = rows.count { it is ScheduleEngine.TimetableRow.DividerRow }
         val slotCount = data.timeSlots.size.coerceAtLeast(1)
-        val rowHeight = (gridBottom - gridTop) / slotCount
+        val dividerHeight = 58f
+        val availableForSlots = (gridBottom - gridTop - dividerCount * dividerHeight).coerceAtLeast(240f)
+        val rowHeight = availableForSlots / slotCount
 
         // 3. Day headers
         val dayTitlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -492,7 +534,7 @@ object ExportEngine {
             canvas.drawText("${date.monthValue}/${date.dayOfMonth}", cx, 276f, dayDatePaint)
         }
 
-        // 4. Grid lines & time axis
+        // 4. Grid lines, dividers & time axis
         val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = onSurface
             alpha = 30
@@ -510,20 +552,44 @@ object ExportEngine {
             textSize = 21f
             textAlign = Paint.Align.CENTER
         }
+        val dividerBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = primary
+            alpha = 26
+        }
+        val dividerTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = primary
+            textSize = 26f
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
 
-        data.timeSlots.forEachIndexed { idx, slot ->
-            val y = gridTop + idx * rowHeight
-            if (appearance.showGridLines) {
-                canvas.drawLine(gridLeft, y, gridRight, y, linePaint)
+        val slotTopY = mutableMapOf<Int, Float>()
+        var cursorY = gridTop
+        for (row in rows) {
+            when (row) {
+                is ScheduleEngine.TimetableRow.DividerRow -> {
+                    val bannerRect = RectF(40f, cursorY + 8f, gridRight, cursorY + dividerHeight - 8f)
+                    canvas.drawRoundRect(bannerRect, 14f, 14f, dividerBgPaint)
+                    val textY = bannerRect.centerY() - (dividerTextPaint.ascent() + dividerTextPaint.descent()) / 2f
+                    canvas.drawText(row.label, bannerRect.centerX(), textY, dividerTextPaint)
+                    cursorY += dividerHeight
+                }
+                is ScheduleEngine.TimetableRow.SlotRow -> {
+                    val slot = row.slot
+                    slotTopY[slot.slotIndex] = cursorY
+                    if (appearance.showGridLines) {
+                        canvas.drawLine(gridLeft, cursorY, gridRight, cursorY, linePaint)
+                    }
+                    val cx = 40f + axisWidth / 2f
+                    canvas.drawText(slot.label, cx, cursorY + rowHeight * 0.42f, slotLabelPaint)
+                    canvas.drawText(slot.startTime, cx, cursorY + rowHeight * 0.68f, slotTimePaint)
+                    canvas.drawText(slot.endTime, cx, cursorY + rowHeight * 0.86f, slotTimePaint)
+                    cursorY += rowHeight
+                }
             }
-            val cx = 40f + axisWidth / 2f
-            canvas.drawText(slot.label, cx, y + rowHeight * 0.42f, slotLabelPaint)
-            canvas.drawText(slot.startTime, cx, y + rowHeight * 0.68f, slotTimePaint)
-            canvas.drawText(slot.endTime, cx, y + rowHeight * 0.86f, slotTimePaint)
         }
 
         // 5. Course cards
-        val slotIndexToRow = data.timeSlots.mapIndexed { idx, slot -> slot.slotIndex to idx }.toMap()
         val cardRadius = appearance.cardCornerRadiusDp * 2.5f
 
         for (day in 1..dayCount) {
@@ -534,14 +600,14 @@ object ExportEngine {
                 showNonCurrentWeek = appearance.showNonCurrentWeek
             )
             for (item in positioned) {
-                val startRow = slotIndexToRow[item.session.startSlot] ?: continue
-                val endRow = (slotIndexToRow[item.session.endSlot] ?: startRow).coerceAtLeast(startRow)
+                val startTop = slotTopY[item.session.startSlot] ?: continue
+                val endTop = slotTopY[item.session.endSlot] ?: startTop
 
                 val cellW = colWidth / item.columnCount
                 val left = gridLeft + (day - 1) * colWidth + item.columnIndex * cellW + 6f
                 val right = left + cellW - 12f
-                val top = gridTop + startRow * rowHeight + 6f
-                val bottom = gridTop + (endRow + 1) * rowHeight - 6f
+                val top = startTop + 6f
+                val bottom = maxOf(startTop, endTop) + rowHeight - 6f
                 val rect = RectF(left, top, right, bottom)
 
                 val cardAlpha = if (item.isCurrentWeek) {
@@ -575,11 +641,16 @@ object ExportEngine {
                     textSize = (22f * appearance.fontScale).coerceIn(18f, 28f)
                 }
 
-                val subtitle = ScheduleEngine.cardSubtitle(data.schedule.roleType, item.course, item.session)
+                val baseSub = ScheduleEngine.cardSubtitle(data.schedule.roleType, item.course, item.session)
+                val fullSub = listOfNotNull(
+                    "[非本周]".takeIf { !item.isCurrentWeek },
+                    baseSub.takeIf { it.isNotBlank() },
+                    item.course.note.trim().takeIf { appearance.showCardNote && it.isNotBlank() }
+                ).joinToString("\n")
                 drawWrappedText(
                     canvas = canvas,
                     title = item.course.name,
-                    subtitle = if (item.isCurrentWeek) subtitle else "[非本周]\n$subtitle",
+                    subtitle = fullSub,
                     rect = RectF(rect.left + 14f, rect.top + 16f, rect.right - 14f, rect.bottom - 12f),
                     titlePaint = namePaint,
                     subtitlePaint = subPaint

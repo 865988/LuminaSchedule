@@ -101,4 +101,69 @@ class ExportEngineTest {
         assertTrue(ics.contains("SUMMARY:高中数学 · 必修二"))
         assertTrue(ics.contains("END:VCALENDAR"))
     }
+
+    @Test
+    fun highSchoolTeacherSixDayAndDividersImportWorks() {
+        val json = """
+            {
+              "schemaVersion": 1,
+              "schedule": {
+                "name": "高中物理教师课表",
+                "roleType": "TEACHER",
+                "semesterStartDate": "2026-09-01",
+                "totalWeeks": 20,
+                "lunchBreakLabel": "午休",
+                "eveningBreakLabel": "晚读（18:50-19:15）"
+              },
+              "timeSlots": [
+                { "slotIndex": 1, "label": "1", "section": "MORNING", "startTime": "07:50", "endTime": "08:30" },
+                { "slotIndex": 2, "label": "6", "section": "AFTERNOON", "startTime": "14:30", "endTime": "15:10" },
+                { "slotIndex": 3, "label": "晚1", "section": "EVENING", "startTime": "19:20", "endTime": "20:05" }
+              ],
+              "courses": [
+                {
+                  "course": {
+                    "name": "物理",
+                    "targetClass": "高一5班",
+                    "colorArgb": "#89A3BC",
+                    "note": ""
+                  },
+                  "sessions": [
+                    { "dayOfWeek": 6, "startSlot": 1, "endSlot": 1, "weekMode": "ALL", "startWeek": 1, "endWeek": 20 }
+                  ]
+                },
+                {
+                  "course": {
+                    "name": "晚自习",
+                    "targetClass": "高一8班",
+                    "location": "男生7楼",
+                    "colorArgb": "#A69BC4",
+                    "note": "检查卫生 / 晚上查寝"
+                  },
+                  "sessions": [
+                    { "dayOfWeek": 2, "startSlot": 3, "endSlot": 3, "weekMode": "ALL", "startWeek": 1, "endWeek": 20 }
+                  ]
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val decoded = ExportEngine.importFromJson(json).getOrThrow()
+        assertEquals(6, decoded.schedule.displayDays)
+        assertEquals(6, decoded.schedule.effectiveDisplayDays)
+        assertEquals("午休", decoded.schedule.lunchBreakLabel)
+        assertEquals("晚读（18:50-19:15）", decoded.schedule.eveningBreakLabel)
+        assertEquals("检查卫生 / 晚上查寝", decoded.courses[1].course.note)
+
+        val rows = com.lumina.schedule.domain.engine.ScheduleEngine.buildTimetableRows(
+            timeSlots = decoded.timeSlots,
+            lunchBreakLabel = decoded.schedule.lunchBreakLabel,
+            eveningBreakLabel = decoded.schedule.eveningBreakLabel
+        )
+        assertEquals(5, rows.size)
+        assertTrue(rows[1] is com.lumina.schedule.domain.engine.ScheduleEngine.TimetableRow.DividerRow)
+        assertEquals("午休", (rows[1] as com.lumina.schedule.domain.engine.ScheduleEngine.TimetableRow.DividerRow).label)
+        assertTrue(rows[3] is com.lumina.schedule.domain.engine.ScheduleEngine.TimetableRow.DividerRow)
+        assertEquals("晚读（18:50-19:15）", (rows[3] as com.lumina.schedule.domain.engine.ScheduleEngine.TimetableRow.DividerRow).label)
+    }
 }

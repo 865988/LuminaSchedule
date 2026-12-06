@@ -167,6 +167,7 @@ fun LuminaAppRoot(viewModel: LuminaViewModel = viewModel()) {
                                     onFontScaleChange = viewModel::updateFontScale,
                                     onGridLinesChange = viewModel::updateShowGridLines,
                                     onShowNonCurrentWeekChange = viewModel::updateShowNonCurrentWeek,
+                                    onShowCardNoteChange = viewModel::updateShowCardNote,
                                     onResetDefaults = viewModel::resetAppearance
                                 )
 

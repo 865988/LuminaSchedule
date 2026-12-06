@@ -40,12 +40,18 @@ data class ScheduleEntity(
     val semesterStartDate: String, // ISO-8601 yyyy-MM-dd
     val totalWeeks: Int = 20,
     val showWeekend: Boolean = true,
+    val displayDays: Int = if (showWeekend) 7 else 5, // 5 (Mon-Fri), 6 (Mon-Sat), or 7 (Mon-Sun)
     val showMorningEvening: Boolean = false,
+    val lunchBreakLabel: String = "午休",
+    val eveningBreakLabel: String = "",
     val reminderEnabled: Boolean = true,
     val reminderLeadMinutes: Int = 15,
     val isActive: Boolean = false,
     val createdAt: Long = System.currentTimeMillis()
-)
+) {
+    val effectiveDisplayDays: Int
+        get() = displayDays.coerceIn(5, 7)
+}
 
 @Entity(
     tableName = "time_slots",

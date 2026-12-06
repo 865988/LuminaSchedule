@@ -511,4 +511,53 @@ object ScheduleEngine {
         appendSection(eveningStart, eveningCount, com.lumina.schedule.data.local.entity.SlotSection.EVENING)
         return result
     }
+
+    sealed class TimetableRow {
+        data class SlotRow(val slot: TimeSlotEntity) : TimetableRow()
+        data class DividerRow(val label: String) : TimetableRow()
+    }
+
+    /**
+     * Builds the vertical row sequence for the week timetable grid and PNG export,
+     * inserting optional full-width section dividers between Morning -> Afternoon
+     * and Afternoon -> Evening transitions.
+     */
+    fun buildTimetableRows(
+        timeSlots: List<TimeSlotEntity>,
+        lunchBreakLabel: String,
+        eveningBreakLabel: String
+    ): List<TimetableRow> {
+        if (timeSlots.isEmpty()) return emptyList()
+        val rows = mutableListOf<TimetableRow>()
+        val lunchText = lunchBreakLabel.trim()
+        val eveningText = eveningBreakLabel.trim()
+        var lunchInserted = false
+        var eveningInserted = false
+        var prevSection: com.lumina.schedule.data.local.entity.SlotSection? = null
+
+        for (slot in timeSlots) {
+            val section = slot.section
+            if (!lunchInserted &&
+                lunchText.isNotEmpty() &&
+                section == com.lumina.schedule.data.local.entity.SlotSection.AFTERNOON &&
+                (prevSection == com.lumina.schedule.data.local.entity.SlotSection.MORNING ||
+                    prevSection == com.lumina.schedule.data.local.entity.SlotSection.MORNING_EXTRA)
+            ) {
+                rows += TimetableRow.DividerRow(lunchText)
+                lunchInserted = true
+            }
+            if (!eveningInserted &&
+                eveningText.isNotEmpty() &&
+                section == com.lumina.schedule.data.local.entity.SlotSection.EVENING &&
+                prevSection != null &&
+                prevSection != com.lumina.schedule.data.local.entity.SlotSection.EVENING
+            ) {
+                rows += TimetableRow.DividerRow(eveningText)
+                eveningInserted = true
+            }
+            rows += TimetableRow.SlotRow(slot)
+            prevSection = section
+        }
+        return rows
+    }
 }

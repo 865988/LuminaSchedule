@@ -258,7 +258,7 @@ fun WeekTimetableScreen(
                             .clickable {
                                 editorRequest = CourseEditorRequest(
                                     editingCourse = null,
-                                    dayOfWeek = today.dayOfWeek.value.coerceIn(1, if (schedule.showWeekend) 7 else 5),
+                                    dayOfWeek = today.dayOfWeek.value.coerceIn(1, schedule.effectiveDisplayDays),
                                     startSlot = 1
                                 )
                             }
@@ -390,7 +390,7 @@ private fun WeekGridPage(
 ) {
     val schedule = scheduleData.schedule
     val timeSlots = scheduleData.timeSlots
-    val dayCount = if (schedule.showWeekend) 7 else 5
+    val dayCount = schedule.effectiveDisplayDays
     val weekDates = remember(schedule.semesterStartDate, weekNumber) {
         ScheduleEngine.datesForWeek(schedule, weekNumber)
     }
@@ -400,6 +400,34 @@ private fun WeekGridPage(
 
     val axisWidth = 44.dp
     val rowHeight: Dp = 64.dp
+    val dividerHeight: Dp = 28.dp
+
+    val rows = remember(timeSlots, schedule.lunchBreakLabel, schedule.eveningBreakLabel) {
+        ScheduleEngine.buildTimetableRows(
+            timeSlots = timeSlots,
+            lunchBreakLabel = schedule.lunchBreakLabel,
+            eveningBreakLabel = schedule.eveningBreakLabel
+        )
+    }
+
+    val (slotTopY, dividerOffsets, totalHeight) = remember(rows) {
+        val topMap = mutableMapOf<Int, Dp>()
+        val divs = mutableListOf<Pair<Dp, String>>()
+        var y = 0.dp
+        for (row in rows) {
+            when (row) {
+                is ScheduleEngine.TimetableRow.DividerRow -> {
+                    divs += y to row.label
+                    y += dividerHeight
+                }
+                is ScheduleEngine.TimetableRow.SlotRow -> {
+                    topMap[row.slot.slotIndex] = y
+                    y += rowHeight
+                }
+            }
+        }
+        Triple(topMap, divs, y.coerceAtLeast(rowHeight))
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         // Day Header Row
@@ -452,7 +480,6 @@ private fun WeekGridPage(
 
         // Scrollable Grid Body
         val scrollState = rememberScrollState()
-        val totalHeight = rowHeight * timeSlots.size.coerceAtLeast(1)
 
         Box(
             modifier = Modifier
@@ -460,146 +487,190 @@ private fun WeekGridPage(
                 .verticalScroll(scrollState)
                 .padding(horizontal = 8.dp, vertical = 4.dp)
         ) {
-            Row(
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(totalHeight)
             ) {
-                // Left Time Axis
-                Column(
-                    modifier = Modifier
-                        .width(axisWidth)
-                        .fillMaxHeight()
+                Row(
+                    modifier = Modifier.fillMaxSize()
                 ) {
-                    timeSlots.forEach { slot ->
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(rowHeight),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center
-                        ) {
-                            Text(
-                                text = slot.label,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = slot.startTime,
-                                style = MaterialTheme.typography.labelMedium.copy(fontSize = 9.sp),
-                                color = luminaColors.subtleText
-                            )
-                            Text(
-                                text = slot.endTime,
-                                style = MaterialTheme.typography.labelMedium.copy(fontSize = 9.sp),
-                                color = luminaColors.subtleText.copy(alpha = 0.75f)
-                            )
-                        }
-                    }
-                }
-
-                // Right Multi-Day Canvas
-                BoxWithConstraints(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                ) {
-                    val colWidth = maxWidth / dayCount
-                    val slotIndexToRow = remember(timeSlots) {
-                        timeSlots.mapIndexed { idx, s -> s.slotIndex to idx }.toMap()
-                    }
-
-                    // Background clickable grid cells
-                    Column(modifier = Modifier.fillMaxSize()) {
-                        timeSlots.forEach { slot ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(rowHeight)
-                            ) {
-                                for (d in 1..dayCount) {
-                                    Box(
+                    // Left Time Axis
+                    Column(
+                        modifier = Modifier
+                            .width(axisWidth)
+                            .fillMaxHeight()
+                    ) {
+                        rows.forEach { row ->
+                            when (row) {
+                                is ScheduleEngine.TimetableRow.DividerRow -> {
+                                    Spacer(modifier = Modifier.height(dividerHeight))
+                                }
+                                is ScheduleEngine.TimetableRow.SlotRow -> {
+                                    val slot = row.slot
+                                    Column(
                                         modifier = Modifier
-                                            .weight(1f)
-                                            .fillMaxHeight()
-                                            .clickable { onTapEmptyCell(d, slot.slotIndex) }
+                                            .fillMaxWidth()
+                                            .height(rowHeight),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.Center
                                     ) {
-                                        if (appearance.showGridLines) {
-                                            HorizontalDivider(
-                                                thickness = 0.5.dp,
-                                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
-                                            )
-                                        }
+                                        Text(
+                                            text = slot.label,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = slot.startTime,
+                                            style = MaterialTheme.typography.labelMedium.copy(fontSize = 9.sp),
+                                            color = luminaColors.subtleText
+                                        )
+                                        Text(
+                                            text = slot.endTime,
+                                            style = MaterialTheme.typography.labelMedium.copy(fontSize = 9.sp),
+                                            color = luminaColors.subtleText.copy(alpha = 0.75f)
+                                        )
                                     }
                                 }
                             }
                         }
                     }
 
-                    // Course cards per day
-                    for (day in 1..dayCount) {
-                        val positioned = remember(
-                            scheduleData.courses,
-                            day,
-                            weekNumber,
-                            appearance.showNonCurrentWeek
-                        ) {
-                            ScheduleEngine.resolveDayLayout(
-                                courses = scheduleData.courses,
-                                dayOfWeek = day,
-                                weekNumber = weekNumber,
-                                showNonCurrentWeek = appearance.showNonCurrentWeek
-                            )
+                    // Right Multi-Day Canvas
+                    BoxWithConstraints(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                    ) {
+                        val colWidth = maxWidth / dayCount
+
+                        // Background clickable grid cells
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            rows.forEach { row ->
+                                when (row) {
+                                    is ScheduleEngine.TimetableRow.DividerRow -> {
+                                        Spacer(modifier = Modifier.height(dividerHeight))
+                                    }
+                                    is ScheduleEngine.TimetableRow.SlotRow -> {
+                                        val slot = row.slot
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(rowHeight)
+                                        ) {
+                                            for (d in 1..dayCount) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .fillMaxHeight()
+                                                        .clickable { onTapEmptyCell(d, slot.slotIndex) }
+                                                ) {
+                                                    if (appearance.showGridLines) {
+                                                        HorizontalDivider(
+                                                            thickness = 0.5.dp,
+                                                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
 
-                        positioned.forEach { item ->
-                            val startRow = slotIndexToRow[item.session.startSlot] ?: return@forEach
-                            val endRow = (slotIndexToRow[item.session.endSlot] ?: startRow).coerceAtLeast(startRow)
-                            val cardW = colWidth / item.columnCount
-                            val xOffset = colWidth * (day - 1) + cardW * item.columnIndex
-                            val yOffset = rowHeight * startRow
-                            val cardH = rowHeight * (endRow - startRow + 1)
-
-                            CourseGridCard(
-                                item = item,
-                                role = schedule.roleType,
-                                appearance = appearance,
-                                modifier = Modifier
-                                    .offset(x = xOffset, y = yOffset)
-                                    .width(cardW)
-                                    .height(cardH)
-                                    .padding(2.dp),
-                                onClick = { onTapCourse(item.course.id) }
-                            )
-                        }
-                    }
-
-                    // Current time indicator line
-                    if (isCurrentWeekPage) {
-                        val nowTime = LocalTime.now()
-                        val indicatorOffsetY = computeCurrentTimeOffset(timeSlots, nowTime, rowHeight)
-                        if (indicatorOffsetY != null) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .offset(y = indicatorOffsetY),
-                                verticalAlignment = Alignment.CenterVertically
+                        // Course cards per day
+                        for (day in 1..dayCount) {
+                            val positioned = remember(
+                                scheduleData.courses,
+                                day,
+                                weekNumber,
+                                appearance.showNonCurrentWeek
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(7.dp)
-                                        .clip(CircleShape)
-                                        .background(Color(0xFFD96B6B))
+                                ScheduleEngine.resolveDayLayout(
+                                    courses = scheduleData.courses,
+                                    dayOfWeek = day,
+                                    weekNumber = weekNumber,
+                                    showNonCurrentWeek = appearance.showNonCurrentWeek
                                 )
-                                Box(
+                            }
+
+                            positioned.forEach { item ->
+                                val yStart = slotTopY[item.session.startSlot] ?: return@forEach
+                                val yEnd = slotTopY[item.session.endSlot] ?: yStart
+                                val cardW = colWidth / item.columnCount
+                                val xOffset = colWidth * (day - 1) + cardW * item.columnIndex
+                                val cardH = (yEnd - yStart).coerceAtLeast(0.dp) + rowHeight
+                                val slotSpan = (item.session.endSlot - item.session.startSlot + 1).coerceAtLeast(1)
+
+                                CourseGridCard(
+                                    item = item,
+                                    role = schedule.roleType,
+                                    appearance = appearance,
+                                    slotSpan = slotSpan,
                                     modifier = Modifier
-                                        .weight(1f)
-                                        .height(1.5.dp)
-                                        .background(Color(0xFFD96B6B).copy(alpha = 0.78f))
+                                        .offset(x = xOffset, y = yStart)
+                                        .width(cardW)
+                                        .height(cardH)
+                                        .padding(2.dp),
+                                    onClick = { onTapCourse(item.course.id) }
                                 )
                             }
                         }
+
+                        // Current time indicator line
+                        if (isCurrentWeekPage) {
+                            val nowTime = LocalTime.now()
+                            val indicatorOffsetY = computeCurrentTimeOffset(timeSlots, slotTopY, nowTime, rowHeight)
+                            if (indicatorOffsetY != null) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .offset(y = indicatorOffsetY),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(7.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0xFFD96B6B))
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(1.5.dp)
+                                            .background(Color(0xFFD96B6B).copy(alpha = 0.78f))
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Full-width section divider banners (e.g. 午休 / 晚读（18:50-19:15）)
+                dividerOffsets.forEach { (yOffset, label) ->
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .offset(y = yOffset)
+                            .height(dividerHeight)
+                            .padding(vertical = 3.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontSize = (11f * appearance.fontScale).sp,
+                                letterSpacing = 1.5.sp
+                            ),
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             }
@@ -609,6 +680,7 @@ private fun WeekGridPage(
 
 private fun computeCurrentTimeOffset(
     timeSlots: List<com.lumina.schedule.data.local.entity.TimeSlotEntity>,
+    slotTopY: Map<Int, Dp>,
     now: LocalTime,
     rowHeight: Dp
 ): Dp? {
@@ -618,17 +690,23 @@ private fun computeCurrentTimeOffset(
     if (now.isBefore(firstStart) || now.isAfter(lastEnd)) return null
 
     timeSlots.forEachIndexed { idx, slot ->
+        val top = slotTopY[slot.slotIndex] ?: return@forEachIndexed
         val st = ScheduleEngine.parseLocalTime(slot.startTime)
         val et = ScheduleEngine.parseLocalTime(slot.endTime)
         if (!now.isBefore(st) && !now.isAfter(et)) {
             val total = Duration.between(st, et).toMinutes().coerceAtLeast(1)
             val elapsed = Duration.between(st, now).toMinutes().coerceIn(0, total)
-            return rowHeight * (idx + elapsed.toFloat() / total.toFloat())
+            return top + rowHeight * (elapsed.toFloat() / total.toFloat())
         }
         if (idx < timeSlots.lastIndex) {
-            val nextStart = ScheduleEngine.parseLocalTime(timeSlots[idx + 1].startTime)
+            val nextSlot = timeSlots[idx + 1]
+            val nextStart = ScheduleEngine.parseLocalTime(nextSlot.startTime)
             if (now.isAfter(et) && now.isBefore(nextStart)) {
-                return rowHeight * (idx + 1)
+                val nextTop = slotTopY[nextSlot.slotIndex] ?: (top + rowHeight)
+                val gapStart = top + rowHeight
+                val totalGap = Duration.between(et, nextStart).toMinutes().coerceAtLeast(1)
+                val elapsedGap = Duration.between(et, now).toMinutes().coerceIn(0, totalGap)
+                return gapStart + (nextTop - gapStart) * (elapsedGap.toFloat() / totalGap.toFloat())
             }
         }
     }
@@ -640,6 +718,7 @@ private fun CourseGridCard(
     item: PositionedSession,
     role: ScheduleRole,
     appearance: AppearanceSettings,
+    slotSpan: Int = 1,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
@@ -656,6 +735,7 @@ private fun CourseGridCard(
         MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f)
     }
     val subtitle = ScheduleEngine.cardSubtitle(role, item.course, item.session)
+    val cardNote = if (appearance.showCardNote) item.course.note.trim() else ""
     val shape = RoundedCornerShape(appearance.cardCornerRadiusDp.dp)
 
     Surface(
@@ -683,7 +763,7 @@ private fun CourseGridCard(
                         fontWeight = FontWeight.Bold
                     ),
                     color = fgColor,
-                    maxLines = 3,
+                    maxLines = if (slotSpan >= 2) 3 else 2,
                     overflow = TextOverflow.Ellipsis
                 )
                 if (!item.isCurrentWeek) {
@@ -701,7 +781,19 @@ private fun CourseGridCard(
                             lineHeight = (12f * appearance.fontScale).sp
                         ),
                         color = fgColor.copy(alpha = 0.86f),
-                        maxLines = 3,
+                        maxLines = if (slotSpan >= 2) 3 else 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (cardNote.isNotBlank()) {
+                    Text(
+                        text = cardNote,
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontSize = (8.5f * appearance.fontScale).sp,
+                            lineHeight = (11f * appearance.fontScale).sp
+                        ),
+                        color = fgColor.copy(alpha = 0.74f),
+                        maxLines = if (slotSpan >= 2) 4 else 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }

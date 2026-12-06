@@ -56,11 +56,11 @@ class LuminaViewModel(application: Application) : AndroidViewModel(application) 
         name: String,
         role: ScheduleRole,
         includeMorningEvening: Boolean,
-        showWeekend: Boolean,
+        displayDays: Int,
         loadDemoCourses: Boolean
     ) {
         viewModelScope.launch {
-            repository.createNewSchedule(name, role, includeMorningEvening, showWeekend, loadDemoCourses)
+            repository.createNewSchedule(name, role, includeMorningEvening, displayDays, loadDemoCourses)
             notifyUser("已创建并切换到新课表")
         }
     }
@@ -93,9 +93,21 @@ class LuminaViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun saveTimeSlots(scheduleId: Long, slots: List<TimeSlotEntity>) {
+    fun saveTimeSlots(
+        scheduleId: Long,
+        slots: List<TimeSlotEntity>,
+        lunchBreakLabel: String? = null,
+        eveningBreakLabel: String? = null,
+        sessionShiftDelta: Int = 0
+    ) {
         viewModelScope.launch {
-            repository.updateTimeSlots(scheduleId, slots)
+            repository.updateTimeSlots(
+                scheduleId = scheduleId,
+                slots = slots,
+                lunchBreakLabel = lunchBreakLabel,
+                eveningBreakLabel = eveningBreakLabel,
+                sessionShiftDelta = sessionShiftDelta
+            )
             notifyUser("作息时间表已更新")
         }
     }
@@ -142,6 +154,7 @@ class LuminaViewModel(application: Application) : AndroidViewModel(application) 
     fun updateFontScale(scale: Float) = viewModelScope.launch { repository.updateFontScale(scale) }
     fun updateShowGridLines(show: Boolean) = viewModelScope.launch { repository.updateShowGridLines(show) }
     fun updateShowNonCurrentWeek(show: Boolean) = viewModelScope.launch { repository.updateShowNonCurrentWeek(show) }
+    fun updateShowCardNote(show: Boolean) = viewModelScope.launch { repository.updateShowCardNote(show) }
     fun resetAppearance() = viewModelScope.launch {
         repository.resetAppearanceDefaults()
         notifyUser("已恢复默认莫兰迪视觉设置")

@@ -69,6 +69,7 @@ fun AppearanceScreen(
     onFontScaleChange: (Float) -> Unit,
     onGridLinesChange: (Boolean) -> Unit,
     onShowNonCurrentWeekChange: (Boolean) -> Unit,
+    onShowCardNoteChange: (Boolean) -> Unit,
     onResetDefaults: () -> Unit
 ) {
     val photoPicker = rememberLauncherForActivityResult(
@@ -301,6 +302,18 @@ fun AppearanceScreen(
                             Text("关闭后仅显示当前周生效的课程", style = MaterialTheme.typography.labelMedium, color = luminaColors.subtleText)
                         }
                         Switch(checked = appearance.showNonCurrentWeek, onCheckedChange = onShowNonCurrentWeekChange)
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("卡片显示课程备注", style = MaterialTheme.typography.bodyMedium)
+                            Text("在周课表格子上展示值班、查寝等简短备注", style = MaterialTheme.typography.labelMedium, color = luminaColors.subtleText)
+                        }
+                        Switch(checked = appearance.showCardNote, onCheckedChange = onShowCardNoteChange)
                     }
                 }
             }

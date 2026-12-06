@@ -171,6 +171,9 @@ object TemplateSeeder {
             }
 
             ScheduleRole.UNIVERSITY_STUDENT -> buildList {
+                if (includeMorningEvening) {
+                    add(Triple("早自习", SlotSection.MORNING_EXTRA, "07:30" to "07:55"))
+                }
                 add(Triple("1", SlotSection.MORNING, "08:00" to "08:45"))
                 add(Triple("2", SlotSection.MORNING, "08:55" to "09:40"))
                 add(Triple("3", SlotSection.MORNING, "10:00" to "10:45"))
@@ -204,6 +207,43 @@ object TemplateSeeder {
             }
         }
 
+        return raw.mapIndexed { idx, (label, section, times) ->
+            TimeSlotEntity(
+                scheduleId = scheduleId,
+                slotIndex = idx + 1,
+                label = label,
+                section = section,
+                startTime = times.first,
+                endTime = times.second
+            )
+        }
+    }
+
+    /**
+     * High-school preset: 5 morning + 4 afternoon + 3 evening self-study periods
+     * (optional morning reading slot at top).
+     */
+    fun highSchoolTimeSlots(
+        scheduleId: Long = 0L,
+        includeMorningRead: Boolean = false
+    ): List<TimeSlotEntity> {
+        val raw = buildList {
+            if (includeMorningRead) {
+                add(Triple("早读", SlotSection.MORNING_EXTRA, "07:20" to "07:45"))
+            }
+            add(Triple("1", SlotSection.MORNING, "07:50" to "08:30"))
+            add(Triple("2", SlotSection.MORNING, "08:40" to "09:20"))
+            add(Triple("3", SlotSection.MORNING, "09:35" to "10:15"))
+            add(Triple("4", SlotSection.MORNING, "10:25" to "11:05"))
+            add(Triple("5", SlotSection.MORNING, "11:15" to "12:02"))
+            add(Triple("6", SlotSection.AFTERNOON, "14:30" to "15:10"))
+            add(Triple("7", SlotSection.AFTERNOON, "15:20" to "16:00"))
+            add(Triple("8", SlotSection.AFTERNOON, "16:10" to "16:50"))
+            add(Triple("9", SlotSection.AFTERNOON, "17:00" to "17:45"))
+            add(Triple("晚1", SlotSection.EVENING, "19:20" to "20:05"))
+            add(Triple("晚2", SlotSection.EVENING, "20:20" to "21:00"))
+            add(Triple("晚3", SlotSection.EVENING, "21:20" to "21:50"))
+        }
         return raw.mapIndexed { idx, (label, section, times) ->
             TimeSlotEntity(
                 scheduleId = scheduleId,

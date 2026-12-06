@@ -95,15 +95,17 @@ class ScheduleRepository(
         name: String,
         role: ScheduleRole,
         includeMorningEvening: Boolean,
-        showWeekend: Boolean,
+        displayDays: Int,
         loadDemoCourses: Boolean
     ): Long {
+        val clampedDays = displayDays.coerceIn(5, 7)
         val bundle = if (loadDemoCourses) {
             val demo = TemplateSeeder.buildDemoBundle(role)
             demo.copy(
                 schedule = demo.schedule.copy(
                     name = name.ifBlank { demo.schedule.name },
-                    showWeekend = showWeekend
+                    showWeekend = clampedDays > 5,
+                    displayDays = clampedDays
                 )
             )
         } else {
@@ -111,7 +113,8 @@ class ScheduleRepository(
             blank.copy(
                 schedule = blank.schedule.copy(
                     showMorningEvening = includeMorningEvening,
-                    showWeekend = showWeekend
+                    showWeekend = clampedDays > 5,
+                    displayDays = clampedDays
                 ),
                 timeSlots = TemplateSeeder.defaultTimeSlotsForRole(role, includeMorningEvening)
             )
@@ -146,8 +149,24 @@ class ScheduleRepository(
         onDataMutated()
     }
 
-    suspend fun updateTimeSlots(scheduleId: Long, slots: List<TimeSlotEntity>) {
-        dao.replaceTimeSlots(scheduleId, slots)
+    suspend fun updateTimeSlots(
+        scheduleId: Long,
+        slots: List<TimeSlotEntity>,
+        lunchBreakLabel: String? = null,
+        eveningBreakLabel: String? = null,
+        sessionShiftDelta: Int = 0
+    ) {
+        dao.replaceTimeSlots(scheduleId, slots, sessionShiftDelta)
+        if (lunchBreakLabel != null || eveningBreakLabel != null) {
+            dao.getScheduleById(scheduleId)?.let { current ->
+                dao.updateSchedule(
+                    current.copy(
+                        lunchBreakLabel = lunchBreakLabel ?: current.lunchBreakLabel,
+                        eveningBreakLabel = eveningBreakLabel ?: current.eveningBreakLabel
+                    )
+                )
+            }
+        }
         onDataMutated()
     }
 
@@ -211,6 +230,7 @@ class ScheduleRepository(
     suspend fun updateFontScale(scale: Float) = appearancePreferences.updateFontScale(scale)
     suspend fun updateShowGridLines(show: Boolean) = appearancePreferences.updateShowGridLines(show)
     suspend fun updateShowNonCurrentWeek(show: Boolean) = appearancePreferences.updateShowNonCurrentWeek(show)
+    suspend fun updateShowCardNote(show: Boolean) = appearancePreferences.updateShowCardNote(show)
     suspend fun resetAppearanceDefaults() = appearancePreferences.resetAppearanceDefaults()
 
     suspend fun importWallpaperFromUri(uri: Uri): Result<String> = withContext(Dispatchers.IO) {

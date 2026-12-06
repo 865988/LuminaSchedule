@@ -44,7 +44,7 @@ class WeekScheduleWidget : GlanceAppWidget() {
 
         val today = LocalDate.now()
         val currentWeek = schedule?.let { ScheduleEngine.calculateCurrentWeek(it, today) } ?: 1
-        val dayCount = if (schedule?.showWeekend == true) 7 else 5
+        val dayCount = schedule?.effectiveDisplayDays ?: 5
         val daySessions: List<List<PositionedSession>> = (1..dayCount).map { day ->
             ScheduleEngine.resolveDayLayout(
                 courses = courses,

@@ -68,12 +68,26 @@ interface ScheduleDao {
     @Query("DELETE FROM time_slots WHERE scheduleId = :scheduleId")
     suspend fun deleteTimeSlotsForSchedule(scheduleId: Long)
 
+    @Query(
+        "UPDATE course_sessions " +
+            "SET startSlot = MAX(1, startSlot + :delta), endSlot = MAX(1, endSlot + :delta) " +
+            "WHERE courseId IN (SELECT id FROM courses WHERE scheduleId = :scheduleId)"
+    )
+    suspend fun shiftSessionsForSchedule(scheduleId: Long, delta: Int)
+
     @Transaction
-    suspend fun replaceTimeSlots(scheduleId: Long, slots: List<TimeSlotEntity>) {
+    suspend fun replaceTimeSlots(
+        scheduleId: Long,
+        slots: List<TimeSlotEntity>,
+        sessionShiftDelta: Int = 0
+    ) {
         deleteTimeSlotsForSchedule(scheduleId)
         insertTimeSlots(slots.mapIndexed { idx, slot ->
             slot.copy(id = 0, scheduleId = scheduleId, slotIndex = idx + 1)
         })
+        if (sessionShiftDelta != 0) {
+            shiftSessionsForSchedule(scheduleId, sessionShiftDelta)
+        }
     }
 
     // --- Courses & Sessions ---

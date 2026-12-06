@@ -47,7 +47,7 @@ class LuminaTypeConverters {
         CourseSessionEntity::class,
         SessionNoteEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 @TypeConverters(LuminaTypeConverters::class)
@@ -58,13 +58,22 @@ abstract class LuminaDatabase : RoomDatabase() {
         @Volatile
         private var INSTANCE: LuminaDatabase? = null
 
+        val MIGRATION_1_2 = object : androidx.room.migration.Migration(1, 2) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE schedules ADD COLUMN displayDays INTEGER NOT NULL DEFAULT 5")
+                db.execSQL("UPDATE schedules SET displayDays = CASE WHEN showWeekend = 1 THEN 7 ELSE 5 END")
+                db.execSQL("ALTER TABLE schedules ADD COLUMN lunchBreakLabel TEXT NOT NULL DEFAULT '午休'")
+                db.execSQL("ALTER TABLE schedules ADD COLUMN eveningBreakLabel TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         fun getInstance(context: Context): LuminaDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
                     context.applicationContext,
                     LuminaDatabase::class.java,
                     "lumina_schedule.db"
-                ).build().also { INSTANCE = it }
+                ).addMigrations(MIGRATION_1_2).build().also { INSTANCE = it }
             }
         }
     }
