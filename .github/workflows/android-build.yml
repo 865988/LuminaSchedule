@@ -103,4 +103,8 @@ jobs:
           tag_name: "v${{ steps.apk.outputs.version }}"
           name: "拾光课表 LuminaSchedule v${{ steps.apk.outputs.version }}"
           files: ${{ steps.apk.outputs.path }}
+          body: |
+            ### 📥 下载方式
+            - **国内加速下载（gh-proxy.com）**：[点击下载 ${{ steps.apk.outputs.name }}](https://gh-proxy.com/https://github.com/${{ github.repository }}/releases/download/v${{ steps.apk.outputs.version }}/${{ steps.apk.outputs.name }})
+            - **GitHub 直链下载**：[点击下载 ${{ steps.apk.outputs.name }}](https://github.com/${{ github.repository }}/releases/download/v${{ steps.apk.outputs.version }}/${{ steps.apk.outputs.name }})
           generate_release_notes: true

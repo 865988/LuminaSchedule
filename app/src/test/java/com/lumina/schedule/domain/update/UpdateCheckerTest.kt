@@ -41,5 +41,36 @@ class UpdateCheckerTest {
             "https://github.com/865988/LuminaSchedule/releases/download/v1.0.6/LuminaSchedule-1.0.6.apk",
             parsed.apkDownloadUrl
         )
+        assertEquals(
+            "https://gh-proxy.com/https://github.com/865988/LuminaSchedule/releases/download/v1.0.6/LuminaSchedule-1.0.6.apk",
+            parsed.proxyApkDownloadUrl
+        )
+    }
+
+    @Test
+    fun parseReleaseJson_withoutApkAsset_leavesProxyUrlNull() {
+        val sample = """
+            {
+              "tag_name": "v1.0.7",
+              "name": "拾光课表 v1.0.7",
+              "body": "notes",
+              "html_url": "https://github.com/865988/LuminaSchedule/releases/tag/v1.0.7",
+              "assets": []
+            }
+        """.trimIndent()
+
+        val parsed = UpdateChecker.parseReleaseJson(sample)
+        assertNotNull(parsed)
+        assertEquals("https://github.com/865988/LuminaSchedule/releases/tag/v1.0.7", parsed!!.apkDownloadUrl)
+        assertEquals(null, parsed.proxyApkDownloadUrl)
+    }
+
+    @Test
+    fun buildProxyDownloadUrl_handlesDuplicatePrefixAndNonFileUrl() {
+        val direct = "https://github.com/865988/LuminaSchedule/releases/download/v1.0.15/LuminaSchedule-1.0.15.apk"
+        val proxied = "https://gh-proxy.com/$direct"
+        assertEquals(proxied, UpdateChecker.buildProxyDownloadUrl(direct))
+        assertEquals(proxied, UpdateChecker.buildProxyDownloadUrl(proxied))
+        assertEquals(null, UpdateChecker.buildProxyDownloadUrl("https://github.com/865988/LuminaSchedule/releases/tag/v1.0.15"))
     }
 }

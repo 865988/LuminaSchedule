@@ -641,13 +641,13 @@ fun MoreHubScreen(
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column {
-                            Text("关于与版本更新", style = MaterialTheme.typography.titleMedium)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("版本更新", style = MaterialTheme.typography.titleMedium)
                             Text(
-                                text = "拾光课表 LuminaSchedule · 当前版本 v$currentVersionName",
+                                text = "当前版本 v$currentVersionName",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = luminaColors.subtleText
                             )
@@ -677,14 +677,14 @@ fun MoreHubScreen(
                         ) {
                             if (isCheckingUpdate) {
                                 androidx.compose.material3.CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
+                                    modifier = Modifier.size(15.dp),
                                     strokeWidth = 2.dp,
-                                    color = MaterialTheme.colorScheme.onPrimary
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 Spacer(Modifier.width(6.dp))
-                                Text("检查中...")
+                                Text("检查中...", maxLines = 1, softWrap = false)
                             } else {
-                                Text("检查更新")
+                                Text("检查更新", maxLines = 1, softWrap = false)
                             }
                         }
                     }
@@ -694,52 +694,67 @@ fun MoreHubScreen(
     }
 
     availableUpdate?.let { info ->
+        val openDownloadUrl: (String) -> Unit = { url ->
+            val intent = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))
+            runCatching { context.startActivity(intent) }
+                .onFailure { onNotify("无法打开浏览器：${it.localizedMessage}") }
+            availableUpdate = null
+        }
+        val proxyUrl = info.proxyApkDownloadUrl
+            ?: com.lumina.schedule.domain.update.UpdateChecker.buildProxyDownloadUrl(info.apkDownloadUrl)
         AlertDialog(
             onDismissRequest = { availableUpdate = null },
             title = { Text("发现新版本 ${info.tagName}") },
             text = {
-                Column(
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = info.releaseTitle,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    Text(
-                        text = "当前版本：v$currentVersionName → 最新版本：${info.tagName}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text(
-                        text = info.releaseNotes,
-                        style = MaterialTheme.typography.bodyMedium
-                    )
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = info.releaseTitle,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = "当前版本：v$currentVersionName → 最新版本：${info.tagName}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = info.releaseNotes,
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                    if (proxyUrl != null) {
+                        Button(
+                            onClick = { openDownloadUrl(proxyUrl) },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text("代理下载（gh-proxy.com）", maxLines = 1, softWrap = false)
+                        }
+                        OutlinedButton(
+                            onClick = { openDownloadUrl(info.apkDownloadUrl) },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text("直链下载（GitHub）", maxLines = 1, softWrap = false)
+                        }
+                    } else {
+                        Button(
+                            onClick = { openDownloadUrl(info.apkDownloadUrl) },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text("前往发布页下载", maxLines = 1, softWrap = false)
+                        }
+                    }
                 }
             },
             confirmButton = {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    OutlinedButton(
-                        onClick = {
-                            val proxied = "https://gh-proxy.com/" + info.apkDownloadUrl
-                            val intent = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(proxied))
-                            runCatching { context.startActivity(intent) }
-                                .onFailure { onNotify("无法打开浏览器：${it.localizedMessage}") }
-                            availableUpdate = null
-                        }
-                    ) { Text("代理下载") }
-                    Button(
-                        onClick = {
-                            val intent = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(info.apkDownloadUrl))
-                            runCatching { context.startActivity(intent) }
-                                .onFailure { onNotify("无法打开浏览器：${it.localizedMessage}") }
-                            availableUpdate = null
-                        }
-                    ) { Text("直链下载") }
-                }
-            },
-            dismissButton = {
                 TextButton(onClick = { availableUpdate = null }) {
                     Text("稍后")
                 }

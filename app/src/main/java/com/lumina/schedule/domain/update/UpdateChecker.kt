@@ -14,7 +14,8 @@ data class ReleaseUpdateInfo(
     val releaseTitle: String,
     val releaseNotes: String,
     val htmlUrl: String,
-    val apkDownloadUrl: String
+    val apkDownloadUrl: String,
+    val proxyApkDownloadUrl: String? = null
 )
 
 sealed interface UpdateCheckResult {
@@ -28,6 +29,7 @@ object UpdateChecker {
         "https://api.github.com/repos/865988/LuminaSchedule/releases/latest"
     const val RELEASES_PAGE_URL =
         "https://github.com/865988/LuminaSchedule/releases"
+    const val GH_PROXY_PREFIX = "https://gh-proxy.com/"
 
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -87,8 +89,18 @@ object UpdateChecker {
             releaseTitle = releaseTitle,
             releaseNotes = releaseNotes,
             htmlUrl = htmlUrl,
-            apkDownloadUrl = apkAssetUrl ?: htmlUrl
+            apkDownloadUrl = apkAssetUrl ?: htmlUrl,
+            proxyApkDownloadUrl = apkAssetUrl?.let { buildProxyDownloadUrl(it) }
         )
+    }
+
+    fun buildProxyDownloadUrl(rawUrl: String): String? {
+        val trimmed = rawUrl.trim()
+        if (trimmed.isBlank()) return null
+        if (trimmed.startsWith(GH_PROXY_PREFIX)) return trimmed
+        val isGitHubFileUrl = trimmed.startsWith("https://github.com/") &&
+            (trimmed.contains("/releases/download/") || trimmed.endsWith(".apk", ignoreCase = true))
+        return if (isGitHubFileUrl) "$GH_PROXY_PREFIX$trimmed" else null
     }
 
     /**
