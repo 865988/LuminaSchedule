@@ -719,15 +719,24 @@ fun MoreHubScreen(
                 }
             },
             confirmButton = {
-                Button(
-                    onClick = {
-                        val intent = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(info.apkDownloadUrl))
-                        runCatching { context.startActivity(intent) }
-                            .onFailure { onNotify("无法打开浏览器：${it.localizedMessage}") }
-                        availableUpdate = null
-                    }
-                ) {
-                    Text("浏览器立即下载")
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            val proxied = "https://gh-proxy.com/" + info.apkDownloadUrl
+                            val intent = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(proxied))
+                            runCatching { context.startActivity(intent) }
+                                .onFailure { onNotify("无法打开浏览器：${it.localizedMessage}") }
+                            availableUpdate = null
+                        }
+                    ) { Text("代理下载") }
+                    Button(
+                        onClick = {
+                            val intent = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(info.apkDownloadUrl))
+                            runCatching { context.startActivity(intent) }
+                                .onFailure { onNotify("无法打开浏览器：${it.localizedMessage}") }
+                            availableUpdate = null
+                        }
+                    ) { Text("直链下载") }
                 }
             },
             dismissButton = {
