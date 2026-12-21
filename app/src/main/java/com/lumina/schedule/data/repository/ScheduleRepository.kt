@@ -55,13 +55,6 @@ class ScheduleRepository(
             }
         }
 
-    suspend fun getActiveScheduleFullDataOnce(): ScheduleFullData? {
-        val schedule = dao.getActiveScheduleOnce() ?: return null
-        val slots = dao.getTimeSlotsOnce(schedule.id)
-        val courses = dao.getCoursesWithSessionsOnce(schedule.id)
-        return ScheduleFullData(schedule, slots, courses)
-    }
-
     suspend fun createScheduleFromBundle(bundle: SeedScheduleBundle, activate: Boolean = true): Long {
         if (activate) {
             dao.clearActiveSchedule()

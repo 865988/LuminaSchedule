@@ -99,10 +99,6 @@ interface ScheduleDao {
     @Query("SELECT * FROM courses WHERE scheduleId = :scheduleId ORDER BY id ASC")
     suspend fun getCoursesWithSessionsOnce(scheduleId: Long): List<CourseWithSessions>
 
-    @Transaction
-    @Query("SELECT * FROM courses WHERE id = :courseId LIMIT 1")
-    suspend fun getCourseWithSessionsById(courseId: Long): CourseWithSessions?
-
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertCourse(course: CourseEntity): Long
 
@@ -140,9 +136,6 @@ interface ScheduleDao {
     }
 
     // --- Notes ---
-    @Query("SELECT * FROM session_notes WHERE courseId = :courseId ORDER BY isDone ASC, createdAt DESC")
-    fun observeNotesForCourse(courseId: Long): Flow<List<SessionNoteEntity>>
-
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertNote(note: SessionNoteEntity): Long
 
